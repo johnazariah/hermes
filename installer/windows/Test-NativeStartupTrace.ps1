@@ -893,9 +893,26 @@ $moduleRegistrationParserInsertion = @'
     if ($Line.Contains('.printf', [StringComparison]::Ordinal) `
         -or $Line.Contains('.reload', [StringComparison]::OrdinalIgnoreCase)) {
 '@
+$matchingSymbolsSourceInsertion = $moduleRegistrationSourceInsertion.Replace(
+    '# Register only fixed system-module debugger metadata in this held target.',
+    '# Load symbols immediately for one fixed system module in this held target.').Replace(
+    '# /s permits system modules absent from the user-mode module list; /w is literal.',
+    '# /s selects system modules; /f loads host symbols now and may use cache/network.').Replace(
+    '# No /f or /i: symbols stay deferred and mismatched PDBs stay refused.',
+    '# /w is literal; no /i or /o: mismatched PDBs stay refused, no cache overwrite.').Replace(
+    '.reload /s /w ntdll.dll', '.reload /s /f /w ntdll.dll')
+function Remove-ControlMatchingSymbolsDelta {
+    param([string]$Source)
+    $echo = $moduleRegistrationEchoInsertion.Replace(
+        '.reload /s /w ntdll.dll', '.reload /s /f /w ntdll.dll')
+    Assert-Control ([regex]::Matches($Source, [regex]::Escape($matchingSymbolsSourceInsertion)).Count -eq 1 `
+        -and [regex]::Matches($Source, [regex]::Escape($echo)).Count -eq 1)
+    return $Source.Replace($matchingSymbolsSourceInsertion, $moduleRegistrationSourceInsertion).
+        Replace($echo, $moduleRegistrationEchoInsertion)
+}
 function Remove-ControlModuleRegistrationProgram {
     param([string]$Source)
-    $line = ".reload /s /w ntdll.dll`r`n"
+    $line = ".reload /s /f /w ntdll.dll`r`n"
     Assert-Control ([regex]::Matches($Source, [regex]::Escape($line)).Count -eq 1)
     return $Source.Replace($line, '')
 }
@@ -906,6 +923,7 @@ function Remove-ControlModuleRegistrationDelta {
         return $Source.Replace($moduleRegistrationParserInsertion,
             '    if ($Line.Contains(''.printf'', [StringComparison]::Ordinal)) {')
     }
+    $Source = Remove-ControlMatchingSymbolsDelta $Source
     Assert-Control ([regex]::Matches($Source, [regex]::Escape($moduleRegistrationSourceInsertion)).Count -eq 1 `
         -and [regex]::Matches($Source, [regex]::Escape($moduleRegistrationEchoInsertion)).Count -eq 1)
     return $Source.Replace($moduleRegistrationSourceInsertion, '').Replace($moduleRegistrationEchoInsertion,
@@ -1060,7 +1078,7 @@ function Assert-ControlReadinessArtifact {
         }
     }
 }
-$cases = 1..578 # Prior 574 controls retained; registration supplies no flag authority.
+$cases = 1..580 # Prior 578 controls retained; immediate symbols supply no flag authority.
 $passed = 0
 foreach ($case in $cases) {
     $state = $null
@@ -11873,14 +11891,14 @@ foreach ($case in $cases) {
                         [Text.Encoding]::ASCII.GetBytes($arm))).ToLowerInvariant()
                     $priorHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
                         [Text.Encoding]::ASCII.GetBytes($prior))).ToLowerInvariant()
-                    Assert-Control ($hash -ceq '2a47d251e10f79649aa3ffbabf4fad92bddd7c5251ba34f55da08d9481f1218f' `
+                    Assert-Control ($hash -ceq 'd6c5486bd89c576d9585a861f82cf56fc3882140de89bea50fbb83ed34252280' `
                         -and $priorHash -ceq 'f4ff579aa24f467f22f693c80ddfecf57c6567f1928bfc0bf7443155afa39e3d' `
-                        -and $arm.Length -eq 1068 -and $prior.Length -eq 1043 `
-                        -and $lines[1] -ceq '.lastevent' -and $lines[2] -ceq '.reload /s /w ntdll.dll' `
-                        -and $lines[2].Length -eq 23 -and $lines[3].StartsWith('.load "') `
+                        -and $arm.Length -eq 1071 -and $prior.Length -eq 1043 `
+                        -and $lines[1] -ceq '.lastevent' -and $lines[2] -ceq '.reload /s /f /w ntdll.dll' `
+                        -and $lines[2].Length -eq 26 -and $lines[3].StartsWith('.load "') `
                         -and $lines[5].StartsWith('.catch { !') -and $lines[7] -ceq (Get-HermesStartupReadinessSource) `
                         -and $arm -ceq $prior.Insert($prior.IndexOf(".load ", [StringComparison]::Ordinal),
-                            ".reload /s /w ntdll.dll`r`n"))
+                            ".reload /s /f /w ntdll.dll`r`n"))
                     $long = (New-ScopedCreateCommands ('C:\' + ('x\' * 113) + 'xx\exts.dll'))['startup-arm.cdb']
                     Assert-Control ($long.Length -le 2048 `
                         -and @($long -split "`r`n" | Where-Object { $_.Length -gt 1024 }).Count -eq 0 `
@@ -11888,21 +11906,23 @@ foreach ($case in $cases) {
                 }
             }
             576 {
-                $registration = '.reload /s /w ntdll.dll'
+                $registration = '.reload /s /f /w ntdll.dll'
                 $variants = @(
-                    '.reload /s /w /f ntdll.dll', '.reload /s /w /i ntdll.dll',
-                    '.reload /s /w /o ntdll.dll', '.reload /s /w /u ntdll.dll',
-                    '.reload /s /w /d ntdll.dll', '.reload /s /w /unl ntdll.dll',
-                    '.reload /w ntdll.dll', '.reload /s ntdll.dll', '.reload',
-                    '.reload /s /w kernel32.dll', '.reload /s /w ntdll', '.reload /s /w "ntdll.dll"',
-                    '.reload /s /w C:\Windows\System32\ntdll.dll', '.reload /s /w \\foreign\ntdll.dll',
-                    '.reload /s /w ntdll.dll=1234', '.reload /s /w ntdll.dll pid=22',
-                    '.reload /s /w ntdll.dll; |s 0', '.reload /s /w ntdll.dll; g',
-                    '.reload /s /w ntdll.dll;', '.reload /s /w ntdll.dll /f', $registration.ToUpperInvariant(),
-                    (' ' + $registration), ($registration + ' '), ".reload`t/s /w ntdll.dll",
+                    # The prior deferred line is no longer the selected source.
+                    '.reload /s /w ntdll.dll', '.reload /s /w /f ntdll.dll',
+                    '.reload /s /f /w /i ntdll.dll', '.reload /s /f /w /o ntdll.dll',
+                    '.reload /s /f /w /u ntdll.dll', '.reload /s /f /w /d ntdll.dll',
+                    '.reload /s /f /w /unl ntdll.dll', '.reload /f /w ntdll.dll',
+                    '.reload /s /f ntdll.dll', '.reload',
+                    '.reload /s /f /w kernel32.dll', '.reload /s /f /w ntdll', '.reload /s /f /w "ntdll.dll"',
+                    '.reload /s /f /w C:\Windows\System32\ntdll.dll', '.reload /s /f /w \\foreign\ntdll.dll',
+                    '.reload /s /f /w ntdll.dll=1234', '.reload /s /f /w ntdll.dll pid=22',
+                    '.reload /s /f /w ntdll.dll; |s 0', '.reload /s /f /w ntdll.dll; g',
+                    '.reload /s /f /w ntdll.dll;', '.reload /s /f /w ntdll.dll /f', $registration.ToUpperInvariant(),
+                    (' ' + $registration), ($registration + ' '), ".reload`t/s /f /w ntdll.dll",
                     ('SYNTHETIC_PRIVATE ' + $registration), ($registration + '; .printf "SYNTHETIC_PRIVATE"'),
-                    "Syntax error at '.reload /s /w ntdll.dll'",
-                    "Couldn't resolve error at '.reload /s /w ntdll.dll'",
+                    "Syntax error at '.reload /s /f /w ntdll.dll'",
+                    "Couldn't resolve error at '.reload /s /f /w ntdll.dll'",
                     '.catch { .if (@@c++(sizeof(@$peb->NtGlobalFlag)) == 4) { .printf "HERMES_NTGLOBALFLAG"; } }'
                 )
                 foreach ($entry in @($registration) + $variants) {
@@ -11950,7 +11970,7 @@ foreach ($case in $cases) {
                         Invoke-ControlScopedPublisher
                         Add-HermesStartupText $state $state.Out (
                             "HERMES_CDB v=4 kind=7 pid=22`nLast event: 16.1: Create process 1:16`n") $true
-                        Add-HermesStartupLine $state '1:000> .reload /s /w ntdll.dll'
+                        Add-HermesStartupLine $state '1:000> .reload /s /f /w ntdll.dll'
                         Assert-Control ($state.Protocol -eq 0 -and $state.ScopedStages -eq 0 `
                             -and $state.Inventory.Block.Flags -eq -1 -and $state.Readiness.Module -eq 0)
                         if ($outcome -cne 'RegisteredOnly') {
@@ -12009,7 +12029,7 @@ foreach ($case in $cases) {
             }
             578 {
                 foreach ($change in @(
-                    { $null = $state.ScopedEchoes.Remove('.reload /s /w ntdll.dll') },
+                    { $null = $state.ScopedEchoes.Remove('.reload /s /f /w ntdll.dll') },
                     { $state.ScopedInvocation.Pid = 23 },
                     { $state.ScopedInvocation.Born = 124 },
                     { $state.ScopedInvocation.Source.ModuleSha256 = 'f' * 64 },
@@ -12026,7 +12046,7 @@ foreach ($case in $cases) {
                         . $change
                         Add-HermesStartupText $state $state.Out (
                             "HERMES_CDB v=4 kind=7 pid=22`nLast event: 16.1: Create process 1:16`n") $true
-                        Add-HermesStartupLine $state '.reload /s /w ntdll.dll'
+                        Add-HermesStartupLine $state '.reload /s /f /w ntdll.dll'
                         Add-HermesStartupText $state $state.Out (Get-ControlScopedReadback).Replace(
                             "HERMES_CDB v=4 kind=7 pid=22`nLast event: 16.1: Create process 1:16`n", '') $true
                         Invoke-ControlScopedPublisher
@@ -12038,8 +12058,9 @@ foreach ($case in $cases) {
                         $state.Out.Hash.Dispose(); $state.Err.Hash.Dispose()
                     }
                 }
-                foreach ($replacement in @('', '.reload /s /w /f ntdll.dll', '.reload /s /w /i ntdll.dll',
-                        '.reload /s /w kernel32.dll', '.reload /s /w C:\Windows\System32\ntdll.dll')) {
+                foreach ($replacement in @('', '.reload /s /w ntdll.dll', '.reload /s /w /f ntdll.dll',
+                        '.reload /s /f /w /i ntdll.dll', '.reload /s /f /w /o ntdll.dll',
+                        '.reload /s /f /w kernel32.dll', '.reload /s /f /w C:\Windows\System32\ntdll.dll')) {
                     $state = New-ControlScopedCreated
                     $physical = [StartupControlWriteStream]::new(0)
                     $writer = [IO.StreamWriter]::new($physical)
@@ -12047,7 +12068,7 @@ foreach ($case in $cases) {
                     try {
                         $source = (Get-TraceSelectedSources $extension)['startup-arm.cdb']
                         $pin = [IO.MemoryStream]::new([Text.Encoding]::ASCII.GetBytes(
-                            $source.Replace('.reload /s /w ntdll.dll', $replacement)), $false)
+                            $source.Replace('.reload /s /f /w ntdll.dll', $replacement)), $false)
                         $pins.Add($pin)
                         $hash = Get-ControlCommandHash $pin
                         $state.CommandPins['startup-arm.cdb'] = $pin
@@ -12061,6 +12082,91 @@ foreach ($case in $cases) {
                     } finally {
                         Close-HermesStartupScopedInput $state $writer
                         $state.Out.Hash.Dispose(); $state.Err.Hash.Dispose()
+                    }
+                }
+            }
+            579 {
+                $driver = [IO.File]::ReadAllText($driverAst.Extent.File)
+                $prior = Remove-ControlMatchingSymbolsDelta $driver
+                $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
+                    [Text.Encoding]::UTF8.GetBytes($prior))).ToLowerInvariant()
+                $moduleHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
+                    [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'Native-StartupTrace.psm1')))).ToLowerInvariant()
+                Assert-Control ($hash -ceq 'db1604c78f394f2c317d22b8d7e37f981983a7ca4e058c216b91cac912457b4d' `
+                    -and $moduleHash -ceq 'b9bedb9d215f0dcea996ae409c6c57a76a25ae8468a25e42fe37ead29f380201')
+                & {
+                    function Assert-TraceCommandPath { param([string]$Path) return $Path }
+                    function Join-Path { param([string]$Path, [string]$ChildPath) return $Path + '\' + $ChildPath }
+                    $root = 'C:\owned\command-root'
+                    $arm = (New-ScopedCreateCommands 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\winxp\exts.dll')['startup-arm.cdb']
+                    $command = '.reload /s /f /w ntdll.dll'
+                    $previous = '.reload /s /w ntdll.dll'
+                    Assert-Control ([regex]::Matches($arm, [regex]::Escape($command)).Count -eq 1 `
+                        -and -not $arm.Contains($previous, [StringComparison]::Ordinal))
+                    $inverse = $arm.Replace($command, $previous)
+                    $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
+                        [Text.Encoding]::ASCII.GetBytes($inverse))).ToLowerInvariant()
+                    Assert-Control ($hash -ceq '2a47d251e10f79649aa3ffbabf4fad92bddd7c5251ba34f55da08d9481f1218f' `
+                        -and $arm.Length -eq $inverse.Length + 3 `
+                        -and $command -cnotmatch '/i|/o|/u|/d|[=*:;"]' `
+                        -and (Get-HermesStartupReadinessSource).Length -eq 477)
+                }
+            }
+            580 {
+                # Synthetic completion, module/type facts and both old stages
+                # still cannot replace the original typed NtGlobalFlag result.
+                foreach ($symbols in @('deferred', 'private pdb symbols', 'pdb symbols')) {
+                    foreach ($diagnostic in @('',
+                        '*** ERROR: Symbols could not be loaded for ntdll.dll',
+                        '*** ERROR: Module load completed but symbols could not be loaded for ntdll.dll',
+                        "Syntax error at '.reload /s /f /w ntdll.dll'",
+                        "Couldn't resolve error at '.reload /s /f /w ntdll.dll'",
+                        'SYNTHETIC_PRIVATE unsupported .reload ntdll.dll',
+                        '*** ERROR: Symbols could not be loaded for SYNTHETIC_PRIVATE.dll')) {
+                        $state = New-ControlScopedCreated
+                        $physical = [StartupControlWriteStream]::new(0)
+                        $writer = [IO.StreamWriter]::new($physical)
+                        $debugger = [pscustomobject]@{ HasExited = $false; StandardInput = $writer }
+                        try {
+                            Invoke-ControlScopedPublisher
+                            Add-HermesStartupText $state $state.Out (
+                                "HERMES_CDB v=4 kind=7 pid=22`nLast event: 16.1: Create process 1:16`n") $true
+                            Add-HermesStartupLine $state '1:000> .reload /s /f /w ntdll.dll'
+                            Assert-Control ($state.Protocol -eq 0 -and $state.ScopedStages -eq 0 `
+                                -and $state.Inventory.Block.Flags -eq -1 -and $state.Readiness.Module -eq 0)
+                            if ($diagnostic -cne '') { Add-HermesStartupLine $state $diagnostic }
+                            Add-HermesStartupLine $state 'HERMES_ARM_STAGE v=1 stage=1'
+                            Add-HermesStartupLine $state $evaluatorMasm
+                            Add-HermesStartupLine $state (Get-HermesStartupReadinessSource)
+                            $row = '00007ffb`10000000 00007ffb`10200000 ntdll (' + $symbols + ')'
+                            Add-HermesStartupText $state $state.Out (Get-ControlReadinessText -Module $row) $true
+                            Add-HermesStartupLine $state (Get-ControlScopedQuerySources $extension).Whole
+                            Add-HermesStartupText $state $state.Out (
+                                "HERMES_ARM_STAGE v=1 stage=2`nHERMES_CDB v=4 kind=8 pid=22`n1:000> ") $true
+                            Invoke-ControlScopedPublisher
+                            $report = New-HermesStartupReport $state $false $false
+                            $json = $report | ConvertTo-Json -Depth 4 -Compress
+                            Assert-Control ((Get-HermesStartupTypedFlags $state) -eq -1 `
+                                -and $physical.Writes -eq 1 -and $state.InputTasks.Count -eq 1 `
+                                -and -not (Test-HermesStartupScopedAction $state Target) `
+                                -and -not $state.Acked -and -not $state.Continued -and -not $state.Held.Released `
+                                -and $report.armingVerified -eq 0 -and $report.completed -eq 0 `
+                                -and $report.nativeAcceptance -eq 0 -and $report.originalGatePassed -eq 0 `
+                                -and -not $state.ContainsKey('FirstRefusal') `
+                                -and $json -cnotmatch 'SYNTHETIC_PRIVATE|ntdll|reload|Syntax error|symbols|NtGlobalFlag' `
+                                -and [Text.Encoding]::UTF8.GetByteCount($json + "`n") -le 4096)
+                            if ($diagnostic -ceq '') {
+                                Assert-Control ($state.ScopedStages -eq 3 -and $state.Arm.Flags -eq -1 `
+                                    -and $report.observations.readyModule -eq 1 -and $report.observations.readyType -eq 1 `
+                                    -and $report.observations.readyMember -eq 1 -and $report.observations.readyWidth -eq 4)
+                            }
+                            if ($diagnostic -cmatch '\A\*\*\* ERROR: (?:Symbols|Module load completed but symbols) could not be loaded for ntdll\.dll\z') {
+                                Assert-Control ($report.observations.SdkCommandErrors -eq 8)
+                            }
+                        } finally {
+                            Close-HermesStartupScopedInput $state $writer
+                            $state.Out.Hash.Dispose(); $state.Err.Hash.Dispose()
+                        }
                     }
                 }
             }

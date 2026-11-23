@@ -240,13 +240,13 @@ function New-ScopedCreateCommands {
         '.printf "HERMES_CDB v=4 kind=7 pid=%u\n", @$tpid',
         '.lastevent',
         # MODULE-REGISTRATION-BEGIN
-        # Register only fixed system-module debugger metadata in this held target.
-        # /s permits system modules absent from the user-mode module list; /w is literal.
-        # No /f or /i: symbols stay deferred and mismatched PDBs stay refused.
+        # Load symbols immediately for one fixed system module in this held target.
+        # /s selects system modules; /f loads host symbols now and may use cache/network.
+        # /w is literal; no /i or /o: mismatched PDBs stay refused, no cache overwrite.
         # This neither loads DLL code into the target nor proves its physical mapping.
         # Keep errors outside .catch; only the original typed read can prove flag 2.
         # https://learn.microsoft.com/windows-hardware/drivers/debuggercmds/-reload--reload-module-
-        '.reload /s /w ntdll.dll',
+        '.reload /s /f /w ntdll.dll',
         # MODULE-REGISTRATION-END
         ('.load "' + $Extension.Replace('\', '\\') + '"'),
         '.chain',
@@ -361,7 +361,7 @@ function Publish-TraceCommands {
             foreach ($line in ($text -split '\r?\n')) {
                 if ($line.Contains('.printf', [StringComparison]::Ordinal) `
                     -or $line.Contains('HERMES_ARM_STAGE', [StringComparison]::Ordinal) `
-                    -or $line -ceq '.reload /s /w ntdll.dll') {
+                    -or $line -ceq '.reload /s /f /w ntdll.dll') {
                     $null = $state.ScopedEchoes.Add($line)
                 }
             }

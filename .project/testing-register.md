@@ -2,6 +2,21 @@
 
 > **Rule**: Update this file whenever tests are added, removed, or modified.
 
+## Matching-symbol candidate preserved for repository backup
+
+The pending two-file change selects the fixed
+`.reload /s /f /w ntdll.dll` command and updates its source-selection and
+negative controls consistently. This requests immediate matching-symbol
+loading; mismatch and cache-overwrite overrides remain prohibited.
+The original typed flag and installer acceptance checks are unchanged.
+
+On 2026-11-24, preservation validation passes **580 startup** and **288
+cipher/origin** controls, unchanged Setup contracts, workflow lint, root
+build (zero warnings/errors) and **2,198 Core** cases (zero failures/skips).
+No C# or coverage-scope change is introduced. This records local
+qualification only; native verification and the original installer
+failure remain outstanding. Publication is a backup, not promotion.
+
 ## Fixed system-module metadata refresh preserves the typed gate
 
 The arm program adds only `.reload /s /w ntdll.dll` after its held-target

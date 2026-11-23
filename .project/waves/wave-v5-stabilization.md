@@ -100,6 +100,15 @@ or live document was opened. Results record behavior and counts, not content.
 
 ## Log
 
+### 2026-11-24 - Preserve the checkout before local removal
+
+- **Owner request:** Save repository work on GitHub before removing the local checkout. Pause the installer investigation; this is preservation, not installer promotion or wave completion.
+- **Pending source:** Preserve the two-file matching-symbol candidate already present on disk: the fixed debugger command adds `/f` for immediate matching-symbol loading, without mismatch/cache overrides or changed original acceptance. This candidate has not received native verification and must not be described as a completed startup fix.
+- **Validation:** All 580 startup and 288 cipher controls pass, along with unchanged Setup contracts, workflow lint, root build (zero warnings/errors) and all 2,198 Core cases (zero failures/skips).
+- **Git audit:** Both local branches are already reachable through GitHub branches before this preservation commit. There are no stashes, extra worktrees or submodules. Publish the remaining source and this journal on the existing PR branch; keep PR #30 draft/unmerged.
+- **Local-only material:** Ignored diagnostic scratch, local decisions and Git recovery objects are not source publication. The repository is public; do not upload private logs, credentials or decryption keys. Preserve non-rebuildable ignored material and Git recovery state in an encrypted copy outside the checkout, excluding reproducible build/dependency output. This copy is local, not a GitHub backup.
+- **Next:** Verify the pushed commit and file tree independently against GitHub, verify the encrypted recovery copy, and state the remaining local-only backup requirement before any deletion. No files are deleted by this task.
+
 ### 2026-10-28 - Qualify the fixed deferred system-module refresh
 
 - **Changed:** A fresh author adds only `.reload /s /w ntdll.dll` after the owned event selection and before the unchanged SDK operation. The primary contract supports adding a missing system-module debugger entry in user mode. No `/f`, mismatch/cache override, wildcard, offset, target execution, stop or symbol-path change is used.
