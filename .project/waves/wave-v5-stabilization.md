@@ -100,6 +100,25 @@ or live document was opened. Results record behavior and counts, not content.
 
 ## Log
 
+### 2026-12-01 - Runtime admission restacked as an unwired Servicing library
+
+- **Decision:** I tried wiring admission into the Service and Tray entry points and stopped at the evidence gate. The coordinator chose the library-only layer: carry `Hermes.Servicing`, its standalone tests and design 33. This layer does not carry Service or Tray references, adapters (`StartupAdmission.fs`, `NativeStartupGate.cs`), entry-point wiring, harness changes, installer work or relaxed admission semantics. It enforces nothing at startup.
+- **Changed:** Carried from archive tag `archive/pr30-2026-11-24` (`8088820`): ten `src/Hermes.Servicing` files, the six Servicing test suites with their project, and `.project/design/33-windows-servicing.md`. All files are verbatim except the test project, which drops the unused Acceptance.Model reference and coverlet `GeneratePathProperty`. Core, Service, Tray, Web, Hermes.Tests and every workflow are unchanged from main `15cfa6e`.
+- **Validation:** A clean Release rebuild of the Servicing test project and library has zero warnings/errors. All 223 cases pass with zero skips. Library coverage is 86.48% line (1,069/1,236) and 81.62% branch (391/479). The suites use fakes and temp sandboxes and launch nothing. Unchanged executable paths rely on main's CI evidence. Current CI builds neither new project, so the 223 cases do not run in CI. Nothing references Servicing, so the Hermes.Tests aggregate gate is unaffected.
+- **Wiring evidence (not carried):**
+  - With the Service wired, the Windows .NET suite passed 2,135/2,143. Five `OwnedServiceProcessTests` and three `CanonicalUiStartupTests` failed. Their redirected `USERPROFILE` makes `GetFolderPath(LocalApplicationData)` return empty, and admission refuses with exit 78 (`stage=1 operation=2 failure=1`, EmptyKnownFolder).
+  - The unchanged real Tray smoke failed with the archived launcher, which requires an admission context. It also failed with main's launcher: synthetic isolation caused four exits with code 78.
+  - Browser tests passed 61/61 because `serve.mjs` inherits the real profile.
+  - Wired aggregate line coverage fell from 85.51% to 80.66%, with Servicing instrumented at 17.88%. The archive replaced the uninstalled smoke with an installed-Tray smoke, which is outside this layer.
+- **Data safety:** One early direct Service `--help` probe used an empty config directory. It fell back to the default owner archive and failed schema initialization. Only that archive's SQLite shared-memory file timestamp changed. The archive was not inspected or repaired. All later probes used explicit synthetic archives.
+- **Blockers:**
+  - Installed behavior is unproven.
+  - The trustworthiness of the installation-root lookup is unproven. A probe shows `GetFolderPath(LocalApplicationData)` follows a redirected `USERPROFILE`, but design 33 requires an OS-resolved identity that the environment cannot supply. This needs independent review.
+  - Servicing tests are absent from CI; adding them is a separate workflow decision.
+  - The coverage-policy decision (#18) is still open.
+  - Entry-point wiring needs a harness or installed-smoke decision.
+- **Next:** Open the library-layer PR as part of #16 and a restack of #30, without merging. Wiring follows with the installer/installed-smoke layer.
+
 ### 2026-12-01 - Combined owner pairing verified in browser and native Tray
 
 - **Changed:** Completed the second review unit after server commit `0075303`: Web session transport and all protected callers, visible locked controls, cancellation/cache clearing, CLI-approved browser pairing, and owned-process/navigation-bound Tray pairing. Web production is `+1,075/-174`; Tray production is `+1,954/-28`; client test/harness/smoke changes are `+3,866/-34`. The README documents the actual owner journey. No diagnostics, servicing, installer or coverage-policy tooling was added.

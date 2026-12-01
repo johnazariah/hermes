@@ -2,6 +2,37 @@
 
 > **Rule**: Update this file whenever tests are added, removed, or modified.
 
+## Runtime admission restack - Servicing library contracts
+
+The runtime-admission layer carries the new `tests/Hermes.Servicing.Tests`
+xUnit project from archive tag `archive/pr30-2026-11-24`. It tests only
+`src/Hermes.Servicing`. Platform, known-folder, physical-evidence and
+process-lease capabilities are fakes. Gate-codec and invalid-image cases
+write only to GUID-named directories under the temp path. No Service, Tray,
+configuration or archive is launched or opened. The project omits the
+archive's Acceptance.Model reference, which these suites do not use.
+
+| Suite | Cases | Contract |
+|-------|-------|----------|
+| `AdmissionTests` | 33 | Ready-gate parsing and inventory, loaded-entry MVID identity, alias/surplus/truncation refusal, lease retention and bounded reports |
+| `EnrolledServiceTests` | 22 | Fixed enrolled child: physical checks before metadata reads, incompatible/legacy/redirected images refused, metadata read without loading |
+| `GateStateTests` | 71 | Gate wire codec: required fields, canonical roots, verified absence, oversized and malformed publication refused without writing |
+| `PhysicalRefusalEvidenceTests` | 24 | Native probe sequence and refusal evidence for directories, images, final paths, link counts and delete-pending state |
+| `PlacementTests` | 40 | Positive outside-installation classification; mixed, ambiguous, aliased and case-distinct loaded paths refuse |
+| `StartupRefusalEvidenceTests` | 33 | Current-user composition, known-folder failure evidence, numeric bounded diagnostics, first-failure capture |
+
+| Windows validation | Result |
+|--------------------|--------|
+| `dotnet build tests/Hermes.Servicing.Tests/Hermes.Servicing.Tests.csproj -c Release --no-incremental` | Zero warnings/errors |
+| `dotnet test tests/Hermes.Servicing.Tests/Hermes.Servicing.Tests.csproj -c Release --collect:"XPlat Code Coverage"` | 223 passed, zero failed/skipped |
+| `Hermes.Servicing` coverage from that run | 86.48% line (1,069/1,236), 81.62% branch (391/479) |
+
+Current CI builds neither project and does not run these 223 cases. Nothing
+references `Hermes.Servicing`, so Hermes.Tests and its aggregate coverage gate
+are unchanged. No Service or Tray entry point calls admission. The installed
+behavior and the trustworthiness of the installation-root lookup are not
+proven by these fakes.
+
 ## Local HTTP access restack - client and artifact journeys
 
 The second review commit completes the required Web and Tray callers, rather
