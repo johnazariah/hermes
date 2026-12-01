@@ -9,7 +9,8 @@ namespace Hermes.Tray.Smoke;
 internal sealed record AssetProof(string Path, string Sha256);
 internal sealed record RouteProof(string Path, string Heading, bool SpaNavigation, bool DeepLink);
 internal sealed record ReactProofResult(
-    string Runtime, ImmutableArray<AssetProof> Assets, ImmutableArray<RouteProof> Routes);
+    string Runtime, ImmutableArray<AssetProof> Assets, ImmutableArray<RouteProof> Routes,
+    NativeAuthenticationProof Authentication);
 internal sealed record RouteTarget(string Path, string Heading);
 internal sealed record AssetManifest(ImmutableArray<string> Entrypoints);
 internal sealed record DomState(string Path, bool React, string Heading, ImmutableArray<string> Scripts, ImmutableArray<string> Links);
@@ -47,7 +48,8 @@ internal static class ReactProof
         routes.Add(new("/", root.Heading, false, true));
         foreach (var target in Targets)
             routes.Add(await ProveRouteAsync(options, window, oracle, target, assets, cancellationToken));
-        return new(window.RuntimeVersion, assets, routes.ToImmutable());
+        var authentication = await NativeAuthentication.RunAsync(options, window, oracle, cancellationToken);
+        return new(window.RuntimeVersion, assets, routes.ToImmutable(), authentication);
     }
 
     private static async Task<ImmutableArray<AssetProof>> ProveAssetsAsync(

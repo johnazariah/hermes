@@ -2,6 +2,88 @@
 
 > **Rule**: Update this file whenever tests are added, removed, or modified.
 
+## Local HTTP access restack - client and artifact journeys
+
+The second review commit completes the required Web and Tray callers, rather
+than hiding server denials behind a compatibility bypass. Web units cover
+strict in-memory sessions, target-aware transport, cancellation/generation
+fencing, chat capability selection, protected sync controls, and preview
+ownership. Playwright retains all 45 original cases and adds 13 access
+and three original-file preview cases, across eight suites. `owner.ts`
+uses the real foreground owner CLI against a disposable synthetic fixture.
+Traces are disabled to avoid persisting bearer credentials and pairing proofs.
+
+| Windows validation | Result |
+|--------------------|--------|
+| Web lint, type-check/build, reproducibility, discovery | Pass; repeated bundle bytes identical |
+| JavaScript unit tests | 102 passed, zero failed/skipped (main: 21) |
+| Release-Service browser tests | 61 passed, zero failed/skipped (main: 45) |
+| Exact self-contained published-Service browser tests | 61 passed, zero failed/skipped |
+| Tray build and unit tests | Zero warnings/errors; 254 passed, zero failed/skipped (main: 100) |
+| Tray smoke project build | Zero warnings/errors |
+| Actual Windows Tray/WebView2 smoke against final publish | Pass; six routes, owner pairing, settings read, persisted preferences write, sync acceptance, graceful exit and cleanup |
+
+Native tests add `AccessFixtures`, `NativeAccessHostTests`,
+`NavigationRequestTests`, `OwnedAccessSourceTests`, `OwnedNavigationAccessTests`,
+`OwnerTransportTests`, and `OwnerWireTests`, adapting the existing lifecycle
+and boundary tests. The smoke adds `NativeAuthenticationProof` and threads
+it through `ReactProof`/`SmokeContext`. It borrows the actual launched process
+identity rather than introducing installer-dependent verification.
+
+The real smoke observes anonymous configuration/sync status 401, then paired
+configuration/preferences status 200 and sync status 202. It verifies the
+synthetic preference file changed, the sync acknowledgement reached the UI,
+and shutdown was graceful (exit 0, no forced termination, fixture removed).
+Bundle hash: `1ac59912876db25479f308c61d76c64f40f9af766bbea20808a99b0b4ca97c34`.
+This is local Windows evidence, not CI or installed-MSI evidence. The unchanged
+`build-tray` job retains its real WebView2 smoke; cross-platform and
+replacement-head published CI evidence remain outstanding.
+
+## Local HTTP access restack - server contracts
+
+The #28 restack from main `e7758a3` carries 36 new F# test/support files,
+six adapted existing test files, compile-order entries, and the synthetic
+`http-access-v1.json` wire fixture. This is the verified dependency closure,
+not the earlier estimate of 46 auth files. It adds 417 discovered Windows cases.
+
+| Contract | Test families |
+|----------|---------------|
+| Strict wire and bounded authority | `LocalAccessWire`, `LocalAccessOutbound`, `LocalAccessDomain`, `LocalAccessBoundary` |
+| Runtime, races and HTTP refusal | `LocalAccessRuntime`, `LocalAccessRuntimeConcurrency`, `LocalAccessHttp`, `LocalAccessMalformedJson`, `LocalAccessTerminal` |
+| Same-owner control and CLI | `OwnerControlTarget`, `OwnerControlPipe`, `OwnerControlPipeRestart`, `OwnerStatusDiscovery*`, `OwnerUi*` |
+| Instance identity and startup/drain | `OwnerAccessAdapter`, `OwnerStaleInstance`, `ServiceAccessHost*` |
+| Existing route integration | `CanonicalUiHost`, `CanonicalUiHttp`, `ExistingRouteAccessHttp`, `ExistingRouteModelHttp`, `ApiReflow`, `ServiceSyncHttp`, `KeywordLimitHttp`, `TypedSearchHttp` |
+
+Supported Release Core/Service/Tests builds pass with zero warnings/errors.
+On the complete server/client worktree, the final Windows coverage run
+(`Platform!=Unix`) passes all 2,131 cases, with zero failures/skips. Main
+selected 1,714 cases: 1,711 passed and three failed in unchanged startup-test
+DLL cleanup. The initial combined run and first post-format run each hit
+the unchanged startup test's 20-second process deadline; an isolated run
+passed 3/3, and both unchanged full retries passed 2,131/2,131. No cleanup
+fix, timeout extension, skip, or assertion weakening is included.
+
+| Coverage | Main line / branch | Restacked line / branch |
+|----------|--------------------|------------------------|
+| Aggregate, including excluded UI | 84.09% / 51.28% | 85.51% / 55.29% |
+| Hermes.Core | 89.68% / 52.71% | 90.20% / 55.66% |
+| Hermes.Service | 69.54% / 46.77% | 78.89% / 56.65% |
+| Hermes.UI | 0% / 0% | 0% / 0% |
+
+Final aggregate counts are 13,626/15,934 lines and 13,137/23,758 branches.
+Fantomas was applied only to the 48 new F# source/test modules; formatting
+changes executable line spans, so the line-rate delta is not solely new
+test coverage. Existing-file formatter drift was not imported. The unchanged
+CI gate is aggregate line coverage >=75%. Aggregate branch coverage is below
+the 60% wave-close target; Service is below 85%/60%. Whether to gate each
+product assembly remains a separate decision. macOS execution remains for CI.
+
+The first review commit is deliberately not a standalone rollout: server
+enforcement breaks six of main's 45 browser cases (39 pass). The approved
+second commit supplies Web/Tray clients; merge and acceptance apply only
+to the combined PR head. No default-off enforcement flag or auth bypass
+was introduced.
+
 ## Financial preservation slice — exact staged-tree local proof
 
 The financial/Workflow/API slice is validated separately from unfinished
