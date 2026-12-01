@@ -2,6 +2,65 @@
 
 > **Rule**: Update this file whenever tests are added, removed, or modified.
 
+## Comprehension readiness feed
+
+`ReadyDocumentsHttpTests` covers the Osprey handoff with 11 synthetic cases.
+`McpTests` also checks that the new tool is discoverable alongside the unchanged insertion feed.
+
+| Cases | Contract |
+|-------|----------|
+| 1 late payslip | Real folder intake, text extraction, triage/deep processors with fixed synthetic responses, and loopback MCP. Document 2 then 1 is delivered in sequence order; raw source and source digest match each input. |
+| 1 rollback/republication | A rolled-back completion has no event. Reembed preserves the origin, recomprehend withdraws it, and its replacement is discoverable past the saved cursor with a strictly higher origin. |
+| 1 upgrade/restart | A pre-feed synthetic SQLite archive backfills only the current origin; excluded gated/pending rows and a second database reopen leave the cursor intact. |
+| 1 operator correction | Guest MCP reads retain canonical fields, digest of the exact stored UTF-8 JSON, and sequence while exposing changed effective metadata. |
+| 7 invalid inputs | Null, negative, overflow, wrong type, fractional, zero or oversized page values produce JSON-RPC invalid-parameter errors. |
+
+Reproduce the two-document trace on a clean Windows checkout:
+
+```powershell
+npm ci --prefix .\src\Hermes.Web
+npm run build --prefix .\src\Hermes.Web
+dotnet test .\tests\Hermes.Tests\Hermes.Tests.fsproj --filter 'FullyQualifiedName~ReadyDocumentsHttpTests' --logger 'console;verbosity=detailed'
+```
+
+In the focused regression/coverage run, eight existing suite selectors passed
+220 cases before the change; adding `ReadyDocumentsHttpTests` passed 231 after it
+(zero skips/failures). Targeted aggregate coverage increased from 38.62% line /
+18.93% branch to 39.98% / 19.93%; these are **not** whole-suite coverage figures.
+The fixture hosts production HTTP routes in-process on an ephemeral loopback port;
+it does not launch the Service executable, connect accounts or invoke a real model.
+
+### Joint payslip recipe (Windows x64)
+
+From the Hermes worktree at the **handoff commit** (check `git rev-parse HEAD`), use the repository's .NET 9 SDK and Node/npm:
+
+```powershell
+npm ci --prefix .\src\Hermes.Web
+npm run build --prefix .\src\Hermes.Web
+dotnet build .\src\Hermes.Service\Hermes.Service.fsproj -c Release
+node .\tests\SyntheticFixtures\serve-ready-payslip.mjs --verify
+```
+
+`--verify` exits after checking the actual Service's MCP response, the raw source text, both digests, and an empty next page. It creates a new temp root, explicit config and archive, with no accounts, watches, cloud credentials or provider listener. The offline seeder validates the config with Hermes, installs the standard V5 schema, and inserts one **fixed** publication followed by its completions. All stages are marked complete before launch; no embedding is generated. The launcher checks `/health` against its child's PID before reading MCP and removes its fixture after shutdown. **Never point either script at an existing archive.**
+
+When the Osprey review importer is ready, run in a terminal:
+
+```powershell
+node .\tests\SyntheticFixtures\serve-ready-payslip.mjs --serve
+```
+
+Use the **printed** `http://127.0.0.1:<port>/mcp`, not port 21741/21742, and start with **fresh, isolated consumer storage** and readiness cursor zero. Each launch is a different archive even though its synthetic IDs repeat. Set the fixture-only consumer map to exactly `{"Fixture Employee A":"fixture-person-a"}`. Stop with Ctrl+C or close standard input; the runner also stops after ten minutes.
+
+| What the consumer can check | Expected synthetic value |
+|---|---|
+| Ready row | `sequence: 1`, `document_id: 1`, `publication_generation: 0` |
+| Source | `synthetic-fy2026-payslip.txt`; SHA-256 `0fb6c28de9a7f7b192f7726ad246ecd89c6ceff7e56744daca317d884005c4b4` |
+| Canonical publication | `document_type: "payslip"`; SHA-256 `fb19f78e2f003e48d6f740142cce440d9538428e7f4127d8fec4ed215e8283f8` |
+| Fields in both source and publication | `employee: "Fixture Employee A"`, `employer: "Fixture Employer A"`, `pay_date: "2026-03-15"`, numeric `gross_pay: 125`, `tax_withheld: 25`, `super_guarantee: 0`, `currency: "AUD"` |
+| Expected Osprey outcome, not asserted by Hermes | One `SALARY` **review** candidate for `fixture-person-a` dated `2026-03-15`, gross pay 125, tax withheld 25, super guarantee 0. No automatic posting or tax filing. |
+
+This is a provider-free **snapshot** transport fixture, not evidence of model accuracy, ingestion latency or tax correctness. The separate two-document test above exercises intake, late processing and replay.
+
 ## Runtime admission restack - Servicing library contracts
 
 The runtime-admission layer carries the new `tests/Hermes.Servicing.Tests`

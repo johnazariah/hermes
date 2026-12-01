@@ -160,6 +160,12 @@ It neither copies nor relabels canonical publications. Responses distinguish
 (the original canonical stage generation). Missing links across historical
 generation gaps are not inferred or repaired during a read.
 
+For consumers that need to discover publications rather than insertions,
+the [ready feed](13-document-feed-and-consumers.md#hermes_list_ready_documents)
+orders candidates by durable completion sequence. The feed points to the
+publication origin; only the persisted comprehension accessor verifies the
+source and returns the canonical fields.
+
 See [24-comprehension-stage.md](24-comprehension-stage.md).
 
 ## Interfaces

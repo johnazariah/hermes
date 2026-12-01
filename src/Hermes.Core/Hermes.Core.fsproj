@@ -70,6 +70,7 @@
     <Compile Include="SearchWire.fs" />
     <Compile Include="ComprehensionContract.fs" />
     <Compile Include="ComprehensionProvenance.fs" />
+    <Compile Include="ReadyDocuments.fs" />
     <Compile Include="ComprehensionSource.fs" />
     <Compile Include="PersistedComprehension.fs" />
     <Compile Include="Stats.fs" />
