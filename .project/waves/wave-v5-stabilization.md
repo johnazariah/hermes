@@ -100,6 +100,14 @@ or live document was opened. Results record behavior and counts, not content.
 
 ## Log
 
+### 2026-12-01 - Independent review of local HTTP owner auth finds one Medium origin defect
+
+- **Changed:** Added the independent design and implementation review that #28 requires: [34-local-http-access-review.md](../design/34-local-http-access-review.md), covering main `15cfa6e` (PR #31). It gives a verdict for each acceptance criterion, findings, design-versus-code gaps, residual risk and the operational recovery path. No production code or tests changed.
+- **Evidence:** Live attacks on a Release Service, run in a disposable synthetic workspace on an ephemeral port. REST classification, credential refusal, Host/Origin checks, path normalisation, exchange races and replay, restart revocation, pipe squatting and the MCP read-only default all held, and no secret appeared in logs or storage. **M1 (Medium):** pairing admits `localhost` and `[::1]` origins that the Service does not bind. A process listening on `[::1]:<port>` obtained full owner authority after one ordinary `YES`. Low: a global pairing budget allows local denial of service (L1). Low, pre-existing: anonymous MCP `hermes_read_file` follows reparse points (L2). Nine Info items. The 2026-10-20 "independent review approved" claim has no record in the repository.
+- **Validation:** Web lint, 102/102 unit tests, build and reproducibility checks pass. Release Core, Service and Tests build with zero warnings. The .NET run (Platform!=Unix) had 2,128/2,131 pass; the three CanonicalUi startup failures passed 7/7 in isolation. Playwright, Tray and macOS were not re-run.
+- **Blockers:** Fix M1 or accept it explicitly before #28 closes. Owner sign-off is also needed on the residual-risk list. Cross-account behaviour is unproven, because no second Windows account was available.
+- **Next:** The owner decides on M1 and the residual risks; route any fixes through a separate implementation PR.
+
 ### 2026-12-01 - Combined owner pairing verified in browser and native Tray
 
 - **Changed:** Completed the second review unit after server commit `0075303`: Web session transport and all protected callers, visible locked controls, cancellation/cache clearing, CLI-approved browser pairing, and owned-process/navigation-bound Tray pairing. Web production is `+1,075/-174`; Tray production is `+1,954/-28`; client test/harness/smoke changes are `+3,866/-34`. The README documents the actual owner journey. No diagnostics, servicing, installer or coverage-policy tooling was added.
