@@ -264,6 +264,27 @@ module StrictInputs =
                 assertError 400 "invalid_request" legacy
             })
 
+    let private refuseOrigin (server: Server) (browserOrigin: string) : Task<unit> =
+        task {
+            let! reply = post server "/api/access/pairings" [ origin browserOrigin ] (creation Fixture.all)
+            assertError 400 "invalid_request" reply
+        }
+
+    [<Fact>]
+    let ``same port hostname and IPv6 loopback origins pass the boundary but cannot create a pairing`` () =
+        withServer true true (fun server ->
+            task {
+                let port = Uri(server.Origin).Port
+
+                do!
+                    [ $"http://localhost:{port}"; $"http://[::1]:{port}" ]
+                    |> Prelude.foldTask (fun () value -> refuseOrigin server value) ()
+
+                Assert.Empty(server.Effects.Work)
+                let! served = pair server Fixture.all
+                Assert.Equal(server.Origin, text "browserOrigin" served)
+            })
+
     [<Fact>]
     let ``malformed present Authorization never becomes anonymous`` () =
         withServer true true (fun server ->

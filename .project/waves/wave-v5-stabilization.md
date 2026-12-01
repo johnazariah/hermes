@@ -100,6 +100,14 @@ or live document was opened. Results record behavior and counts, not content.
 
 ## Log
 
+### 2026-12-02 - Pairing admits only the served loopback origin
+
+- **Changed:** Pairing's default origin set is now only `http://127.0.0.1:<port>`, the one origin the IPv4-only Kestrel listener actually serves, plus explicit `ExtraOrigins`. Before, it also admitted same-port `localhost` and `[::1]`, which another local process can serve by binding `[::1]:<port>`. `LocalBoundary`, MCP, session and exchange rules are unchanged. Design 32 states the new rule. The install and setup scripts now print `http://127.0.0.1:21741` as the Web UI address.
+- **Evidence:** Follow-up to the #28 review finding, from main `e0b8473`. Files: `LocalAccessModel.fs` (`ApiAudience.servedOrigins`), `LocalAccessDomain.fs`, two test files, design 32 and three scripts.
+- **Validation:** The test build has zero warnings/errors. Targeted access tests pass 141/141. The three new cases fail with the core change reverted. The full `Platform!=Unix` suite passed 2,134/2,134 on retry. The first run hit the known `CanonicalUiStartupTests` 20-second deadline once; that test passes 3/3 in isolation. Fantomas is clean. Synthetic fixtures only; no live probes.
+- **Blockers:** None for this fix. Open decision: a browser opened at `http://localhost:<port>` still loads the UI and anonymous reads, but pairing returns a generic refusal with no redirect or guidance. #28 stays open.
+- **Next:** Decide on localhost UX guidance, then carry this fix with the remaining #28 work.
+
 ### 2026-12-01 - Runtime admission restacked as an unwired Servicing library
 
 - **Decision:** I tried wiring admission into the Service and Tray entry points and stopped at the evidence gate. The coordinator chose the library-only layer: carry `Hermes.Servicing`, its standalone tests and design 33. This layer does not carry Service or Tray references, adapters (`StartupAdmission.fs`, `NativeStartupGate.cs`), entry-point wiring, harness changes, installer work or relaxed admission semantics. It enforces nothing at startup.

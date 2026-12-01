@@ -41,9 +41,12 @@ the actual process. Public HTTP identity becomes authoritative only when
 matched to the owner-validated pipe; Tray additionally compares its actual
 owned process handle and restart generation.
 
-Pairing admits the selected port's numeric, localhost and IPv6 loopback
-service origins, plus explicitly configured `ExtraOrigins`. Do not inherit
-other default service ports merely because the outer boundary admits them.
+Pairing admits only the origin the bound listener actually serves, the
+selected port's numeric IPv4 loopback origin `A`, plus explicitly configured
+`ExtraOrigins`. The listener binds IPv4 loopback only, so a same-port
+`localhost` or `[::1]` page may be served by another local process; those
+origins require explicit configuration. Do not inherit other default service
+ports or names merely because the outer boundary admits them.
 Reject missing, null, duplicate and unlisted pairing Origins. Admission
 creates a pending request, not authority.
 

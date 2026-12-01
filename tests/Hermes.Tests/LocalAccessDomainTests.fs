@@ -259,7 +259,7 @@ let ``starting ready and stopping are admission states not authority bypasses`` 
     Assert.Equal(AccessPhase.Stopping, (Domain.counts stopped.State).Phase)
 
 [<Fact>]
-let ``only selected port loopbacks and explicit extras admit pairings`` () =
+let ``only the served numeric loopback origin and explicit extras admit pairings`` () =
     let rig = Fixture.ready Fixture.all (Set.singleton Fixture.preview)
     let other = BrowserOrigin.tryParse "http://localhost:21742" |> Fixture.ok
 
@@ -272,6 +272,23 @@ let ``only selected port loopbacks and explicit extras admit pairings`` () =
     let pair = Fixture.pairAt 0 Fixture.all [ Fixture.preview ] rig
     Assert.Equal(Fixture.preview, pair.Receipt.BrowserOrigin)
     Assert.Equal("http://127.0.0.1:21741", ApiAudience.text pair.Receipt.ApiOrigin)
+
+[<Theory>]
+[<InlineData("http://localhost:21741")>]
+[<InlineData("http://[::1]:21741")>]
+let ``same port hostname and IPv6 loopback origins admit pairings only when explicitly configured`` (value: string) =
+    let unserved = BrowserOrigin.tryParse value |> Fixture.ok
+    let defaults = Fixture.ready Fixture.all Set.empty
+
+    defaults
+    |> Fixture.run 0 (Command.Create(Fixture.creation Fixture.all [ unserved ]))
+    |> Fixture.error AccessError.InvalidRequest
+
+    let served = Fixture.pairAt 0 Fixture.all [ Fixture.origin ] defaults
+    Assert.Equal(Fixture.origin, served.Receipt.BrowserOrigin)
+    let configured = Fixture.ready Fixture.all (Set.singleton unserved)
+    let configuredPair = Fixture.pairAt 0 Fixture.all [ unserved ] configured
+    Assert.Equal(unserved, configuredPair.Receipt.BrowserOrigin)
 
 [<Fact>]
 let ``creation rate is thirty per rolling minute without unbounded counters`` () =

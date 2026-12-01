@@ -2,6 +2,30 @@
 
 > **Rule**: Update this file whenever tests are added, removed, or modified.
 
+## Pairing origin served-listener correction
+
+Pairing now defaults to the one origin the IPv4-only listener serves,
+`http://127.0.0.1:<port>`, plus explicit `ExtraOrigins`. Synthetic cases only;
+the HTTP case uses the existing temp-directory `127.0.0.1:0` fixture.
+
+| Test | Contract |
+|------|----------|
+| `LocalAccessDomainTests.only the served numeric loopback origin and explicit extras admit pairings` | Renamed; existing other-port, empty, duplicate and preview-extra checks unchanged |
+| `LocalAccessDomainTests.same port hostname and IPv6 loopback origins admit pairings only when explicitly configured` | 2 cases: same-port `localhost` and `[::1]` refused by default, admitted when configured |
+| `LocalAccessHttpTests+StrictInputs.same port hostname and IPv6 loopback origins pass the boundary but cannot create a pairing` | Outer boundary admits both origins; pairing returns 400 `invalid_request`, no work runs, numeric origin still pairs |
+
+| Windows validation | Result |
+|--------------------|--------|
+| `dotnet build tests\Hermes.Tests\Hermes.Tests.fsproj` | Zero warnings/errors |
+| Targeted access/boundary/MCP/host selection | 141 passed, zero failed/skipped |
+| New cases with the core change reverted | 3 failed, as expected |
+| `dotnet test tests\Hermes.Tests\Hermes.Tests.fsproj --no-build --filter "Platform!=Unix"` | 2,134 passed, zero failed/skipped (main: 2,131) |
+| `dotnet fantomas --check` on the four changed F# files | Clean |
+
+The first full run failed one unchanged `CanonicalUiStartupTests` case on its
+20-second process deadline. Isolated, it passed 3/3. A full retry passed
+2,134/2,134. Coverage was not re-measured.
+
 ## Runtime admission restack - Servicing library contracts
 
 The runtime-admission layer carries the new `tests/Hermes.Servicing.Tests`
