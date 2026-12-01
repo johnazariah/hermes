@@ -2,6 +2,43 @@
 
 > **Rule**: Update this file whenever tests are added, removed, or modified.
 
+## Local HTTP access restack - client and artifact journeys
+
+The second review commit completes the required Web and Tray callers, rather
+than hiding server denials behind a compatibility bypass. Web units cover
+strict in-memory sessions, target-aware transport, cancellation/generation
+fencing, chat capability selection, protected sync controls, and preview
+ownership. Playwright retains all 45 original cases and adds 13 access
+and three original-file preview cases, across eight suites. `owner.ts`
+uses the real foreground owner CLI against a disposable synthetic fixture.
+Traces are disabled to avoid persisting bearer credentials and pairing proofs.
+
+| Windows validation | Result |
+|--------------------|--------|
+| Web lint, type-check/build, reproducibility, discovery | Pass; repeated bundle bytes identical |
+| JavaScript unit tests | 102 passed, zero failed/skipped (main: 21) |
+| Release-Service browser tests | 61 passed, zero failed/skipped (main: 45) |
+| Exact self-contained published-Service browser tests | 61 passed, zero failed/skipped |
+| Tray build and unit tests | Zero warnings/errors; 254 passed, zero failed/skipped (main: 100) |
+| Tray smoke project build | Zero warnings/errors |
+| Actual Windows Tray/WebView2 smoke against final publish | Pass; six routes, owner pairing, settings read, persisted preferences write, sync acceptance, graceful exit and cleanup |
+
+Native tests add `AccessFixtures`, `NativeAccessHostTests`,
+`NavigationRequestTests`, `OwnedAccessSourceTests`, `OwnedNavigationAccessTests`,
+`OwnerTransportTests`, and `OwnerWireTests`, adapting the existing lifecycle
+and boundary tests. The smoke adds `NativeAuthenticationProof` and threads
+it through `ReactProof`/`SmokeContext`. It borrows the actual launched process
+identity rather than introducing installer-dependent verification.
+
+The real smoke observes anonymous configuration/sync status 401, then paired
+configuration/preferences status 200 and sync status 202. It verifies the
+synthetic preference file changed, the sync acknowledgement reached the UI,
+and shutdown was graceful (exit 0, no forced termination, fixture removed).
+Bundle hash: `1ac59912876db25479f308c61d76c64f40f9af766bbea20808a99b0b4ca97c34`.
+This is local Windows evidence, not CI or installed-MSI evidence. The unchanged
+`build-tray` job retains its real WebView2 smoke; cross-platform and
+replacement-head published CI evidence remain outstanding.
+
 ## Local HTTP access restack - server contracts
 
 The #28 restack from main `e7758a3` carries 36 new F# test/support files,

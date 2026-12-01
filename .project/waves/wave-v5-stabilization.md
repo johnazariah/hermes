@@ -100,6 +100,15 @@ or live document was opened. Results record behavior and counts, not content.
 
 ## Log
 
+### 2026-12-01 - Combined owner pairing verified in browser and native Tray
+
+- **Changed:** Completed the second review unit after server commit `0075303`: Web session transport and all protected callers, visible locked controls, cancellation/cache clearing, CLI-approved browser pairing, and owned-process/navigation-bound Tray pairing. Web production is `+1,075/-174`; Tray production is `+1,954/-28`; client test/harness/smoke changes are `+3,866/-34`. The README documents the actual owner journey. No diagnostics, servicing, installer or coverage-policy tooling was added.
+- **Validation:** Web lint, 102/102 units, build, byte reproducibility and 61-case discovery pass. All 61 browser cases pass against both Release and the exact final self-contained Windows publish, preserving the original 45 plus 13 access and three preview cases. Tray builds cleanly and passes 254/254 units with no skips. Final formatted backend passes 2,131/2,131 as recorded above.
+- **Silver thread:** Actual Windows Tray/WebView2 verifies six routes, anonymous configuration/sync refusal (401), automatic owner pairing, configuration read (200), a preferences mutation (200) persisted to synthetic config, sync acceptance (202) displayed in the UI, then graceful exit 0 with no forced termination and fixture cleanup. The browser suite separately exercises explicit foreground owner approval, lock, expiry, instance restart and denied effects. No personal config/archive or live provider was used.
+- **Evidence:** Published bundle hash `1ac59912876db25479f308c61d76c64f40f9af766bbea20808a99b0b4ca97c34`; WebView2 `158.0.4370.45`. The testing register records scoped inventories, final counts and main/after coverage. `build-tray` still runs real native smoke; all workflow files remain unchanged. The archive tag and original #30 branch still resolve to `8088820db352d03fadad956e02a35acc1a31219d` on origin.
+- **Blockers:** No local auth gate remains red after the documented unchanged startup-test retry. Independent threat-model review, anonymous-read sign-off, the coverage-policy decision, macOS execution, and replacement-head native/published CI evidence remain open. Local native/published passes do not constitute installer acceptance.
+- **Next:** Open the combined two-commit PR as part of #28 and a restack of #30, without merging or closing either item.
+
 ### 2026-12-01 - Owner approves combined server and client auth restack
 
 - **Decision:** The owner chose "One PR: server + Web + Tray clients (~21k lines, recommended)". This supersedes the pending scope choice in the preceding entry without rewriting its evidence. Review as two commits (server, then clients); merge only the complete PR head because server enforcement alone fails six existing browser cases.

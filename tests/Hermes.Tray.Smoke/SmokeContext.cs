@@ -12,6 +12,7 @@ internal sealed record SmokeReport(
     public HealthProbeDiagnostic? FirstHealthProbe { get; init; }
     public HealthProbeDiagnostic? LastHealthProbe { get; init; }
     public ImmutableArray<OwnershipProof> OwnershipChecks { get; init; } = [];
+    public NativeAuthenticationProof? Authentication { get; init; }
     public static SmokeReport Empty { get; } = new(false, "Native smoke did not complete.", null, null, null, [], []);
 }
 
@@ -33,9 +34,9 @@ internal sealed class SmokeContext : ApplicationContext, IServiceObserver, IBrow
         _deadline = new(timeout);
         var log = new JsonServiceLog(options);
         var external = new GuardedExternalOpener(options, new ShellExternalLauncher(), log, this);
-        _window = new(options, external);
         _service = new(options, new NativeProcessLauncher(log), _health,
             new ServiceClock(), log, this, LifecyclePolicy.Default);
+        _window = new(options, external, _service, log);
         _oracle = new(_service);
         Application.Idle += Start;
     }
@@ -82,13 +83,15 @@ internal sealed class SmokeContext : ApplicationContext, IServiceObserver, IBrow
         Report = Report with
         {
             Failure = null, WebViewRuntime = proof.Runtime,
-            Assets = proof.Assets, Routes = proof.Routes
+            Assets = proof.Assets, Routes = proof.Routes,
+            Authentication = proof.Authentication
         };
     }
 
     private async Task FinishAsync()
     {
         await PrepareStopAsync();
+        await StopNativeAccessAsync();
         _deadline.Cancel();
         await StopWorkerAsync();
         var final = await _service.Final;
@@ -119,6 +122,15 @@ internal sealed class SmokeContext : ApplicationContext, IServiceObserver, IBrow
     private async Task StopWorkerAsync()
     {
         try { await _worker; }
+        catch (Exception error)
+        {
+            Report = Report with { Passed = false, Failure = SafeFailure.Describe(error) };
+        }
+    }
+
+    private async Task StopNativeAccessAsync()
+    {
+        try { await _window.StopAccessAsync(CancellationToken.None); }
         catch (Exception error)
         {
             Report = Report with { Passed = false, Failure = SafeFailure.Describe(error) };
