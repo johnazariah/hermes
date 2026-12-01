@@ -8,23 +8,36 @@ Pairing now defaults to the one origin the IPv4-only listener serves,
 `http://127.0.0.1:<port>`, plus explicit `ExtraOrigins`. Synthetic cases only;
 the HTTP case uses the existing temp-directory `127.0.0.1:0` fixture.
 
+A single well-formed Origin that is not admitted returns 403
+`pairing_origin_not_allowed`. Malformed requests stay 400 `invalid_request`.
+The React UI links to the served address for that code only; it never redirects.
+
 | Test | Contract |
 |------|----------|
-| `LocalAccessDomainTests.only the served numeric loopback origin and explicit extras admit pairings` | Renamed; existing other-port, empty, duplicate and preview-extra checks unchanged |
-| `LocalAccessDomainTests.same port hostname and IPv6 loopback origins admit pairings only when explicitly configured` | 2 cases: same-port `localhost` and `[::1]` refused by default, admitted when configured |
-| `LocalAccessHttpTests+StrictInputs.same port hostname and IPv6 loopback origins pass the boundary but cannot create a pairing` | Outer boundary admits both origins; pairing returns 400 `invalid_request`, no work runs, numeric origin still pairs |
+| `LocalAccessDomainTests.only the served numeric loopback origin and explicit extras admit pairings` | Unlisted origin gives `PairingOriginNotAllowed`; empty and duplicate stay `InvalidRequest`; preview extra pairs |
+| `LocalAccessDomainTests.same port hostname and IPv6 loopback origins admit pairings only when explicitly configured` | 2 cases: same-port `localhost` and `[::1]` refused with `PairingOriginNotAllowed` by default, admitted when configured |
+| `LocalAccessHttpTests+StrictInputs.missing or noncanonical pairing origins cannot create a pairing` | Missing stays 400 `invalid_request`; `null` 403 at the boundary; legacy `localhost:21741` gives 403 `pairing_origin_not_allowed` |
+| `LocalAccessHttpTests+StrictInputs.same port hostname and IPv6 loopback origins pass the boundary but cannot create a pairing` | Outer boundary admits both origins; pairing returns 403 `pairing_origin_not_allowed`, no work runs, numeric origin still pairs |
+| `LocalAccessHttpTests+StrictInputs.malformed pairing bodies from unlisted loopback origins stay invalid requests` | `{}` from same-port `localhost` stays 400 `invalid_request`; no work runs |
+| `access.test.ts` `an origin-refused pairing names the served address until the next pairing attempt` | 403 `pairing_origin_not_allowed` sets the served origin and message, no exchange; survives `check()`; next pairing clears it |
+| `access.test.ts` `pairing invalid_request` / `pairing session_origin_mismatch` ... `claims no origin problem` | 2 cases: generic Service message, no served origin |
+| `access-panel.test.ts` (new file, 2 tests) | Rendered `AccessPanel` shows the served-address link and `HERMES_ALLOWED_ORIGINS` note only when the state carries a served origin |
+| `access.spec.ts` `an unlisted same-port page links to the served address instead of redirecting` | Chromium at `http://localhost:<port>/settings` against the owned synthetic Service: message, link `href`, unchanged URL, no exchange; link opens the served root |
 
 | Windows validation | Result |
 |--------------------|--------|
 | `dotnet build tests\Hermes.Tests\Hermes.Tests.fsproj` | Zero warnings/errors |
-| Targeted access/boundary/MCP/host selection | 141 passed, zero failed/skipped |
-| New cases with the core change reverted | 3 failed, as expected |
-| `dotnet test tests\Hermes.Tests\Hermes.Tests.fsproj --no-build --filter "Platform!=Unix"` | 2,134 passed, zero failed/skipped (main: 2,131) |
-| `dotnet fantomas --check` on the four changed F# files | Clean |
+| Targeted access/boundary/MCP/host selection | 142 passed, zero failed/skipped |
+| New domain/HTTP cases with the first core change reverted | 3 failed, as expected |
+| `dotnet test tests\Hermes.Tests\Hermes.Tests.fsproj --no-build --filter "Platform!=Unix"` | 2,135 passed, zero failed/skipped |
+| `dotnet fantomas --check` on the five changed F# files | Clean |
+| `npm run test:unit` (`src\Hermes.Web`) | 55 passed; the 2 new UI cases fail with the web change reverted |
+| `npm run lint`, `npm run build` | Clean |
+| `npx playwright test --project=chromium` (`PYTHON=py`, Release Service) | 62 passed |
 
-The first full run failed one unchanged `CanonicalUiStartupTests` case on its
-20-second process deadline. Isolated, it passed 3/3. A full retry passed
-2,134/2,134. Coverage was not re-measured.
+On both the first fix and the follow-up, the first full .NET run failed one
+unchanged `CanonicalUiStartupTests` case on its 20-second process deadline.
+Isolated, it passed 3/3, and the full retry passed. Coverage was not re-measured.
 
 ## Runtime admission restack - Servicing library contracts
 

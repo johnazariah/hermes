@@ -196,6 +196,35 @@ for (const [name, patch] of [
   });
 }
 
+test('an origin-refused pairing names the served address until the next pairing attempt', async t => {
+  const f = fixture(t);
+  await f.client.check();
+  f.routes.set('/api/access/pairings', () => error(403, 'pairing_origin_not_allowed'));
+  await f.client.pair();
+  assert.equal(f.client.getSnapshot().phase, 'unavailable');
+  assert.equal(f.client.getSnapshot().servedOrigin, apiOrigin);
+  assert.equal(f.client.getSnapshot().message, `Hermes does not accept unlock requests from ${browserOrigin}.`);
+  assert.equal(f.calls.some(c => c.path.endsWith('/exchange')), false);
+  await f.client.check();
+  assert.equal(f.client.getSnapshot().servedOrigin, apiOrigin);
+  f.routes.delete('/api/access/pairings');
+  await f.client.pair();
+  assert.equal(f.client.getSnapshot().phase, 'pairing');
+  assert.equal(f.client.getSnapshot().servedOrigin, undefined);
+});
+
+for (const [status, code] of [[400, 'invalid_request'], [403, 'session_origin_mismatch']] as const) {
+  test(`pairing ${code} keeps the Service error and claims no origin problem`, async t => {
+    const f = fixture(t);
+    await f.client.check();
+    f.routes.set('/api/access/pairings', () => error(status, code));
+    await f.client.pair();
+    assert.equal(f.client.getSnapshot().phase, 'unavailable');
+    assert.equal(f.client.getSnapshot().servedOrigin, undefined);
+    assert.equal(f.client.getSnapshot().message, `Fixed safe error (HTTP ${status})`);
+  });
+}
+
 test('anonymous protects sensitive GETs and mutations but search-only chat is explicit and provider-free on the wire', async t => {
   const f = fixture(t);
   await f.client.check();

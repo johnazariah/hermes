@@ -183,6 +183,7 @@ module internal PairingOperations =
     let private origin (request: CreateRequest) (state: AuthorityState) : Result<BrowserOrigin, AccessError> =
         match request.BrowserOrigins with
         | [ supplied ] when Set.contains supplied state.AllowedOrigins -> Ok supplied
+        | [ _ ] -> Error AccessError.PairingOriginNotAllowed
         | _ -> Error AccessError.InvalidRequest
 
     let private unused (evidence: Evidence) (state: AuthorityState) : bool =

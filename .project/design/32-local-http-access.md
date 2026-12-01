@@ -47,8 +47,11 @@ selected port's numeric IPv4 loopback origin `A`, plus explicitly configured
 `localhost` or `[::1]` page may be served by another local process; those
 origins require explicit configuration. Do not inherit other default service
 ports or names merely because the outer boundary admits them.
-Reject missing, null, duplicate and unlisted pairing Origins. Admission
-creates a pending request, not authority.
+Reject missing, null, duplicate and unlisted pairing Origins. A single
+well-formed Origin that is not admitted returns 403
+`pairing_origin_not_allowed`; malformed input stays `invalid_request`. The
+React UI answers only that code with a link to `A`, never an automatic
+redirect. Admission creates a pending request, not authority.
 
 Pairings and sessions retain immutable `browserOrigin:U` and `apiOrigin:A`.
 Exchange requires the recorded `U`. Session requests permit absent Origin
@@ -253,7 +256,7 @@ Authentication errors use
 | Status | Codes |
 |--------|-------|
 | 401 | `authentication_required`, `invalid_authorization`, `invalid_credential`, `credential_expired`, `wrong_instance`, `invalid_pairing_proof` |
-| 403 | `insufficient_capability`, `session_origin_mismatch` |
+| 403 | `insufficient_capability`, `session_origin_mismatch`, `pairing_origin_not_allowed` |
 | 404 | `pairing_not_found` |
 | 409 | `pairing_consumed` |
 | 410 | `pairing_expired` |

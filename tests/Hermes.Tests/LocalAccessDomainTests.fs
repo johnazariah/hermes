@@ -263,11 +263,13 @@ let ``only the served numeric loopback origin and explicit extras admit pairings
     let rig = Fixture.ready Fixture.all (Set.singleton Fixture.preview)
     let other = BrowserOrigin.tryParse "http://localhost:21742" |> Fixture.ok
 
-    [ []; [ other ]; [ Fixture.origin; Fixture.origin ] ]
-    |> List.iter (fun origins ->
+    [ [], AccessError.InvalidRequest
+      [ other ], AccessError.PairingOriginNotAllowed
+      [ Fixture.origin; Fixture.origin ], AccessError.InvalidRequest ]
+    |> List.iter (fun (origins, expected) ->
         rig
         |> Fixture.run 0 (Command.Create(Fixture.creation Fixture.all origins))
-        |> Fixture.error AccessError.InvalidRequest)
+        |> Fixture.error expected)
 
     let pair = Fixture.pairAt 0 Fixture.all [ Fixture.preview ] rig
     Assert.Equal(Fixture.preview, pair.Receipt.BrowserOrigin)
@@ -282,7 +284,7 @@ let ``same port hostname and IPv6 loopback origins admit pairings only when expl
 
     defaults
     |> Fixture.run 0 (Command.Create(Fixture.creation Fixture.all [ unserved ]))
-    |> Fixture.error AccessError.InvalidRequest
+    |> Fixture.error AccessError.PairingOriginNotAllowed
 
     let served = Fixture.pairAt 0 Fixture.all [ Fixture.origin ] defaults
     Assert.Equal(Fixture.origin, served.Receipt.BrowserOrigin)

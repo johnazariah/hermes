@@ -22,6 +22,7 @@ type AccessError =
     | InvalidCredential
     | CredentialExpired
     | SessionOriginMismatch
+    | PairingOriginNotAllowed
     | InternalError
 
 module internal ModelResult =

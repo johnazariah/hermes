@@ -100,6 +100,22 @@ or live document was opened. Results record behavior and counts, not content.
 
 ## Log
 
+### 2026-12-02 - Refused pairing origins link to the served address
+
+- **Decision:** The coordinator chose guidance plus a clickable `http://127.0.0.1:<port>` link, with no automatic redirect, for a page opened at an unlisted origin such as `http://localhost:<port>` or `[::1]`. Admission policy and `ExtraOrigins` are unchanged.
+- **Changed:**
+  - A single well-formed Origin that is not admitted now returns 403 `pairing_origin_not_allowed` (new `AccessError.PairingOriginNotAllowed`). Empty, duplicate and malformed requests stay 400 `invalid_request`.
+  - The React access client shows the guidance only for that code. Other failures, including `invalid_request` and `session_origin_mismatch`, keep the generic message and show no link. The guidance clears on the next pairing attempt.
+  - Design 32 records the new code.
+- **Validation:**
+  - Build and targeted tests: the test build has zero warnings/errors, and targeted access tests pass 142/142.
+  - Full `Platform!=Unix` suite: 2,135/2,135 on retry. The first run hit the known `CanonicalUiStartupTests` deadline once; that test passes 3/3 in isolation.
+  - Fantomas is clean.
+  - Web: unit tests pass 55/55, and the two new UI tests fail with the web change reverted. Lint and build are clean.
+  - Chromium Playwright passes 62/62 against the owned synthetic Service, including a new test: the page opened at same-port `localhost` shows the link, does not redirect, makes no exchange call, and the link opens the served address.
+- **Blockers:** None. The link opens the served root, not the current path. #28 stays open.
+- **Next:** Carry this with the remaining #28 work.
+
 ### 2026-12-02 - Pairing admits only the served loopback origin
 
 - **Changed:** Pairing's default origin set is now only `http://127.0.0.1:<port>`, the one origin the IPv4-only Kestrel listener actually serves, plus explicit `ExtraOrigins`. Before, it also admitted same-port `localhost` and `[::1]`, which another local process can serve by binding `[::1]:<port>`. `LocalBoundary`, MCP, session and exchange rules are unchanged. Design 32 states the new rule. The install and setup scripts now print `http://127.0.0.1:21741` as the Web UI address.

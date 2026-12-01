@@ -134,6 +134,27 @@ test('cancelled pairing cannot be revived by a late actual owner approval', asyn
   await expect(page.locator('textarea').first()).toBeDisabled();
 });
 
+test('an unlisted same-port page links to the served address instead of redirecting', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('An owned synthetic Service is required');
+  const served = new URL(baseURL).origin;
+  const unlisted = new URL('/settings', baseURL);
+  unlisted.hostname = 'localhost';
+  const exchanges: string[] = [];
+  page.on('request', request => { if (request.url().endsWith('/exchange')) exchanges.push(request.url()); });
+  await page.goto(unlisted.href);
+  const panel = page.getByRole('region', { name: panelName });
+  await expect(panel).toContainText('Access: anonymous');
+  await panel.getByRole('button', { name: 'Unlock Hermes' }).click();
+  await expect(panel).toContainText(`Hermes does not accept unlock requests from ${unlisted.origin}.`);
+  const link = panel.getByRole('link', { name: served, exact: true });
+  await expect(link).toHaveAttribute('href', served);
+  await expect(page).toHaveURL(unlisted.href);
+  expect(exchanges).toEqual([]);
+  await link.click();
+  await expect(page).toHaveURL(`${served}/`);
+  await expect(page.getByRole('region', { name: panelName })).toContainText('Access: anonymous');
+});
+
 test('browser monotonic expiry locks a real owner-approved session without pretending to advance server time', async ({ page }) => {
   await page.clock.install();
   await page.goto('/settings');
