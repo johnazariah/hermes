@@ -32,7 +32,8 @@ The React UI links to the served address for that code only; it never redirects.
 | `dotnet test tests\Hermes.Tests\Hermes.Tests.fsproj --no-build --filter "Platform!=Unix"` | 2,135 passed, zero failed/skipped |
 | `dotnet fantomas --check` on the five changed F# files | Clean |
 | `npm run test:unit` (`src\Hermes.Web`) | 55 passed; the 2 new UI cases fail with the web change reverted |
-| `npm run lint`, `npm run build` | Clean |
+| `npm run lint`, `npm run build`, `npm run test:reproducible` | Clean; repeated build byte-identical |
+| `npm run test:discovery` | 62 browser cases; `access.spec.ts` pin raised from 13 to 14 for the new test |
 | `npx playwright test --project=chromium` (`PYTHON=py`, Release Service) | 62 passed |
 
 On both the first fix and the follow-up, the first full .NET run failed one

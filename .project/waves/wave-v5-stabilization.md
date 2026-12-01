@@ -111,7 +111,7 @@ or live document was opened. Results record behavior and counts, not content.
   - Build and targeted tests: the test build has zero warnings/errors, and targeted access tests pass 142/142.
   - Full `Platform!=Unix` suite: 2,135/2,135 on retry. The first run hit the known `CanonicalUiStartupTests` deadline once; that test passes 3/3 in isolation.
   - Fantomas is clean.
-  - Web: unit tests pass 55/55, and the two new UI tests fail with the web change reverted. Lint and build are clean.
+  - Web: unit tests pass 55/55, and the two new UI tests fail with the web change reverted. Lint, build and byte reproducibility are clean. The browser discovery pin for `access.spec.ts` rose from 13 to 14; discovery now counts 62 cases.
   - Chromium Playwright passes 62/62 against the owned synthetic Service, including a new test: the page opened at same-port `localhost` shows the link, does not redirect, makes no exchange call, and the link opens the served address.
 - **Blockers:** None. The link opens the served root, not the current path. #28 stays open.
 - **Next:** Carry this with the remaining #28 work.
