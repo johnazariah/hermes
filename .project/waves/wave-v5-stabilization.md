@@ -100,6 +100,30 @@ or live document was opened. Results record behavior and counts, not content.
 
 ## Log
 
+### 2026-12-02 - Refused pairing origins link to the served address
+
+- **Decision:** The coordinator chose guidance plus a clickable `http://127.0.0.1:<port>` link, with no automatic redirect, for a page opened at an unlisted origin such as `http://localhost:<port>` or `[::1]`. Admission policy and `ExtraOrigins` are unchanged.
+- **Changed:**
+  - A single well-formed Origin that is not admitted now returns 403 `pairing_origin_not_allowed` (new `AccessError.PairingOriginNotAllowed`). Empty, duplicate and malformed requests stay 400 `invalid_request`.
+  - The React access client shows the guidance only for that code. Other failures, including `invalid_request` and `session_origin_mismatch`, keep the generic message and show no link. The guidance clears on the next pairing attempt.
+  - Design 32 records the new code.
+- **Validation:**
+  - Build and targeted tests: the test build has zero warnings/errors, and targeted access tests pass 142/142.
+  - Full `Platform!=Unix` suite: 2,135/2,135 on retry. The first run hit the known `CanonicalUiStartupTests` deadline once; that test passes 3/3 in isolation.
+  - Fantomas is clean.
+  - Web: unit tests pass 55/55, and the two new UI tests fail with the web change reverted. Lint, build and byte reproducibility are clean. The browser discovery pin for `access.spec.ts` rose from 13 to 14; discovery now counts 62 cases.
+  - Chromium Playwright passes 62/62 against the owned synthetic Service, including a new test: the page opened at same-port `localhost` shows the link, does not redirect, makes no exchange call, and the link opens the served address.
+- **Blockers:** None. The link opens the served root, not the current path. #28 stays open.
+- **Next:** Carry this with the remaining #28 work.
+
+### 2026-12-02 - Pairing admits only the served loopback origin
+
+- **Changed:** Pairing's default origin set is now only `http://127.0.0.1:<port>`, the one origin the IPv4-only Kestrel listener actually serves, plus explicit `ExtraOrigins`. Before, it also admitted same-port `localhost` and `[::1]`, which another local process can serve by binding `[::1]:<port>`. `LocalBoundary`, MCP, session and exchange rules are unchanged. Design 32 states the new rule. The install and setup scripts now print `http://127.0.0.1:21741` as the Web UI address.
+- **Evidence:** Follow-up to the #28 review finding, from main `e0b8473`. Files: `LocalAccessModel.fs` (`ApiAudience.servedOrigins`), `LocalAccessDomain.fs`, two test files, design 32 and three scripts.
+- **Validation:** The test build has zero warnings/errors. Targeted access tests pass 141/141. The three new cases fail with the core change reverted. The full `Platform!=Unix` suite passed 2,134/2,134 on retry. The first run hit the known `CanonicalUiStartupTests` 20-second deadline once; that test passes 3/3 in isolation. Fantomas is clean. Synthetic fixtures only; no live probes.
+- **Blockers:** None for this fix. Open decision: a browser opened at `http://localhost:<port>` still loads the UI and anonymous reads, but pairing returns a generic refusal with no redirect or guidance. #28 stays open.
+- **Next:** Decide on localhost UX guidance, then carry this fix with the remaining #28 work.
+
 ### 2026-12-01 - Runtime admission restacked as an unwired Servicing library
 
 - **Decision:** I tried wiring admission into the Service and Tray entry points and stopped at the evidence gate. The coordinator chose the library-only layer: carry `Hermes.Servicing`, its standalone tests and design 33. This layer does not carry Service or Tray references, adapters (`StartupAdmission.fs`, `NativeStartupGate.cs`), entry-point wiring, harness changes, installer work or relaxed admission semantics. It enforces nothing at startup.

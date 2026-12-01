@@ -27,6 +27,10 @@ export function AccessPanel() {
       {state.phase === 'authenticated' && <> — {state.capabilities.join(', ')}. Expires {new Date(state.expiresAt!).toLocaleTimeString()}.</>}
     </p>
     {state.message && <p>{state.message}</p>}
+    {state.servedOrigin && <p data-testid="served-origin-guidance">
+      To unlock, open Hermes at <a href={state.servedOrigin} className="underline font-mono">{state.servedOrigin}</a>.
+      That is the address this Service serves. To unlock from this address on purpose, add it
+      to <code>HERMES_ALLOWED_ORIGINS</code> and restart the Service.</p>}
     {state.phase !== 'authenticated' && <p>Archive browsing and search-only chat work while locked. Configuration, changes and AI calls need owner approval.</p>}
     {state.pairing && <>
       <p>Pairing code: <strong data-testid="pairing-code" className="font-mono select-all">{state.pairing.userCode}</strong>{' '}

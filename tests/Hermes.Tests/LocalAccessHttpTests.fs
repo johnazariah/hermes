@@ -261,7 +261,38 @@ module StrictInputs =
                 let! legacy =
                     post server "/api/access/pairings" [ origin "http://localhost:21741" ] (creation Fixture.all)
 
-                assertError 400 "invalid_request" legacy
+                assertError 403 "pairing_origin_not_allowed" legacy
+            })
+
+    let private refuseOrigin (server: Server) (browserOrigin: string) : Task<unit> =
+        task {
+            let! reply = post server "/api/access/pairings" [ origin browserOrigin ] (creation Fixture.all)
+            assertError 403 "pairing_origin_not_allowed" reply
+        }
+
+    [<Fact>]
+    let ``same port hostname and IPv6 loopback origins pass the boundary but cannot create a pairing`` () =
+        withServer true true (fun server ->
+            task {
+                let port = Uri(server.Origin).Port
+
+                do!
+                    [ $"http://localhost:{port}"; $"http://[::1]:{port}" ]
+                    |> Prelude.foldTask (fun () value -> refuseOrigin server value) ()
+
+                Assert.Empty(server.Effects.Work)
+                let! served = pair server Fixture.all
+                Assert.Equal(server.Origin, text "browserOrigin" served)
+            })
+
+    [<Fact>]
+    let ``malformed pairing bodies from unlisted loopback origins stay invalid requests`` () =
+        withServer true true (fun server ->
+            task {
+                let port = Uri(server.Origin).Port
+                let! reply = post server "/api/access/pairings" [ origin $"http://localhost:{port}" ] "{}"
+                assertError 400 "invalid_request" reply
+                Assert.Empty(server.Effects.Work)
             })
 
     [<Fact>]

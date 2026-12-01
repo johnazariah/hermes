@@ -255,7 +255,7 @@ echo "   Service:  $INSTALL_DIR"
 echo "   Config:   $CONFIG_DIR/config.yaml"
 echo "   Archive:  $ARCHIVE_DIR/"
 echo "   Logs:     $LOG_DIR/"
-echo "   Web UI:   http://localhost:21741"
+echo "   Web UI:   http://127.0.0.1:21741"
 if [[ -d "$SHELL_INSTALL_DIR" ]]; then
 echo "   App:      $SHELL_INSTALL_DIR"
 fi

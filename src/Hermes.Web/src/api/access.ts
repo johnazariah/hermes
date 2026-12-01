@@ -10,6 +10,8 @@ export interface AccessState {
   expiresAt?: string;
   pairing?: { pairingId: string; userCode: string; expiresAt: string };
   message?: string;
+  // Set only when the Service refused this page's origin for pairing; it is the address to open instead.
+  servedOrigin?: string;
 }
 type Json = Record<string, unknown>;
 type NativeReady = { version: 1; type: 'hermes.access.ready'; navigationId: string; instanceId: string };
@@ -199,11 +201,11 @@ export class AccessClient {
     clearTimeout(this.pollTimer); clearTimeout(this.expiryTimer);
     this.checking = undefined;
   }
-  private clear(phase: AccessPhase, message?: string): void {
+  private clear(phase: AccessPhase, message?: string, servedOrigin?: string): void {
     this.token = undefined; this.verifier = undefined;
     this.deadline = 0; this.pairDeadline = 0;
     this.invalidate();
-    this.publish({ generation: this.state.generation + 1, phase, capabilities: [], expiresAt: undefined, pairing: undefined, message });
+    this.publish({ generation: this.state.generation + 1, phase, capabilities: [], expiresAt: undefined, pairing: undefined, message, servedOrigin });
   }
   private current(generation: number): void {
     if (this.disposed || generation !== this.state.generation) throw stale();
@@ -416,7 +418,7 @@ export class AccessClient {
     if (!this.state.instanceId || !this.state.apiOrigin) { await this.check(); return; }
     this.clear('pairing');
     const generation = this.state.generation;
-    const instanceId = this.state.instanceId;
+    const { instanceId, apiOrigin } = this.state;
     const started = this.clock();
     try {
       const crypto = this.options.crypto ?? globalThis.crypto;
@@ -441,7 +443,10 @@ export class AccessClient {
       this.noticePairing(challenge);
       this.schedulePoll(generation);
     } catch (error) {
-      if (this.isCurrent(generation)) this.clear('unavailable', error instanceof Error ? error.message : 'Pairing failed. Reconnect.');
+      if (!this.isCurrent(generation)) return;
+      if (error instanceof ApiError && error.code === 'pairing_origin_not_allowed') {
+        this.clear('unavailable', `Hermes does not accept unlock requests from ${this.options.browserOrigin}.`, apiOrigin);
+      } else this.clear('unavailable', error instanceof Error ? error.message : 'Pairing failed. Reconnect.');
     }
   };
   private noticePairing(challenge: string): void {

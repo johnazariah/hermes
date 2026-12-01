@@ -183,6 +183,7 @@ module internal PairingOperations =
     let private origin (request: CreateRequest) (state: AuthorityState) : Result<BrowserOrigin, AccessError> =
         match request.BrowserOrigins with
         | [ supplied ] when Set.contains supplied state.AllowedOrigins -> Ok supplied
+        | [ _ ] -> Error AccessError.PairingOriginNotAllowed
         | _ -> Error AccessError.InvalidRequest
 
     let private unused (evidence: Evidence) (state: AuthorityState) : bool =
@@ -552,7 +553,7 @@ module Domain =
                 { Identity = valid
                   Policy = policy
                   Phase = AccessPhase.Starting
-                  AllowedOrigins = Set.union extraOrigins (ApiAudience.browserOrigins identity.ApiOrigin)
+                  AllowedOrigins = Set.union extraOrigins (ApiAudience.servedOrigins identity.ApiOrigin)
                   Pairings = Map.empty
                   Sessions = Map.empty
                   Tombstones = Map.empty

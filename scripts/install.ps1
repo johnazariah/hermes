@@ -161,7 +161,7 @@ Write-Host "   Install:  $InstallDir"
 Write-Host "   Config:   $env:APPDATA\hermes\"
 Write-Host "   Archive:  $env:USERPROFILE\Documents\Hermes\"
 Write-Host "   Logs:     $LogDir"
-Write-Host "   Web UI:   http://localhost:21741"
+Write-Host "   Web UI:   http://127.0.0.1:21741"
 Write-Host ''
 Write-Host '   To upgrade: run this script again'
 Write-Host '   To stop:    Stop-ScheduledTask -TaskName Hermes'

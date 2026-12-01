@@ -140,6 +140,7 @@ module internal HttpAccessResponse =
         | AccessError.InvalidCredential -> "invalid_credential"
         | AccessError.CredentialExpired -> "credential_expired"
         | AccessError.SessionOriginMismatch -> "session_origin_mismatch"
+        | AccessError.PairingOriginNotAllowed -> "pairing_origin_not_allowed"
         | AccessError.InstanceNotReady
         | AccessError.AccessUnavailable
         | AccessError.PairingConflict
@@ -154,7 +155,8 @@ module internal HttpAccessResponse =
         | AccessError.InvalidCredential
         | AccessError.CredentialExpired -> 401
         | AccessError.InsufficientCapability
-        | AccessError.SessionOriginMismatch -> 403
+        | AccessError.SessionOriginMismatch
+        | AccessError.PairingOriginNotAllowed -> 403
         | AccessError.PairingNotFound -> 404
         | AccessError.PairingConsumed -> 409
         | AccessError.PairingExpired -> 410

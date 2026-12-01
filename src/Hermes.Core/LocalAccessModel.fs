@@ -22,6 +22,7 @@ type AccessError =
     | InvalidCredential
     | CredentialExpired
     | SessionOriginMismatch
+    | PairingOriginNotAllowed
     | InternalError
 
 module internal ModelResult =
@@ -233,12 +234,11 @@ module ApiAudience =
     let port (ApiAudience value) = value
     let text audience = $"http://127.0.0.1:{port audience}"
 
-    let internal browserOrigins audience =
-        [ "127.0.0.1"; "localhost"; "[::1]" ]
-        |> List.map (fun host ->
-            let uri = Uri($"http://{host}:{port audience}")
-            BrowserOrigin(uri.GetLeftPart(UriPartial.Authority)))
-        |> Set.ofList
+    // Kestrel binds IPv4 loopback only, so localhost and [::1] origins are not provably served by it.
+    let internal servedOrigins audience =
+        Uri(text audience).GetLeftPart(UriPartial.Authority)
+        |> BrowserOrigin
+        |> Set.singleton
 
 type Identity =
     { InstanceId: InstanceId
