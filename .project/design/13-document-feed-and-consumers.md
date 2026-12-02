@@ -107,7 +107,7 @@ For example, if document 2 is classified before document 1, a category-filtered 
 
 ## 3. MCP Feed Tools
 
-**Transport.** The supported Service endpoint is an IPv4 loopback HTTP JSON-RPC endpoint: `POST http://127.0.0.1:21741/mcp`, `Content-Type: application/json`, JSON response. `HERMES_PORT` selects the listening port (1–65535; `21742` is a conventional explicit dev port). There is no supported stdio feed or SSE subscription. `initialize` advertises `2024-11-05`; `tools/list` exposes the accessible tool definitions. A native consumer can omit `Origin`; the Service validates loopback peer, Host and port, and allowlists any supplied Origin. The two list tools and `hermes_get_comprehension` are anonymous `Read` capabilities: do not obtain a UI session, pair an owner, enable mutations or send `HERMES_MCP_TOKEN` for this handoff.
+**Transport.** The supported Service endpoint is an IPv4 loopback HTTP JSON-RPC endpoint: `POST http://127.0.0.1:21741/mcp`, `Content-Type: application/json`, JSON response. `HERMES_PORT` selects the listening port (1–65535; `21742` is a conventional explicit dev port). There is no supported stdio feed or SSE subscription. `initialize` advertises `2024-11-05`; `tools/list` exposes the accessible tool definitions. A native consumer can omit `Origin`; the Service validates loopback peer, Host and port, and allowlists any supplied Origin. The list tools, `hermes_get_comprehension`, `hermes_get_archive_identity` and `hermes_resolve_evidence` are anonymous `Read` capabilities: do not obtain a UI session, pair an owner, enable mutations or send `HERMES_MCP_TOKEN` for this handoff.
 
 For example:
 
@@ -118,7 +118,7 @@ For example:
 {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"[{\"document_id\":2,\"publication_generation\":0,\"sequence\":1}]"}]}}
 ```
 
-`hermes_list_documents` uses the same envelope with an insertion metadata array as the inner JSON. `hermes_get_comprehension` uses an object. Successful replies omit `isError`. Handle HTTP failures, a top-level JSON-RPC `error` (e.g. `-32602` for invalid readiness parameters), and `result.isError: true` (inspect the inner status/error) before interpreting a successful payload.
+`hermes_list_documents` uses the same envelope with an insertion metadata array as the inner JSON. `hermes_get_comprehension` uses an object. Successful replies omit `isError`. Handle HTTP failures, a top-level JSON-RPC `error` (e.g. `-32602` for invalid readiness or evidence parameters), and `result.isError: true` (inspect the inner status/error) before interpreting a successful payload. `hermes_resolve_evidence` reports `mismatch`, `archive_mismatch`, `missing` and `not_available` as `isError: true` results, not as protocol errors.
 
 ### `hermes_list_documents`
 
@@ -179,6 +179,96 @@ Call with `{"document_id":1}`. On success the JSON payload includes `status: "av
 | `publicationGeneration`, `publicationSha256` | Origin generation and lowercase SHA-256 of the UTF-8 bytes of the exact stored `stage_publications.response_json` string. Whitespace matters: do not hash a reserialized object, the whole MCP response, effective metadata, or the source file to reproduce this digest. |
 
 `effectiveMetadata.category`, `.date`, `.amount`, and `.vendor` reflect the current document row. Missing projections may be null; extracted date/vendor strings can also be empty. They do **not** replace keys in `comprehension.fields`: for example, an operator-corrected effective `.amount` does not replace `fields.gross_pay` or `fields.withheld_tax`. A metadata-only correction/reclassification neither increments publication generation nor emits another readiness entry. Refresh by ID to obtain new effective values; they are outside the publication digest. Do not substitute thread-sidecar JSON or a generated summary for source evidence.
+
+### `hermes_get_archive_identity`
+
+Call with `{}`. Returns `{"status":"available","archiveId":"<UUID>"}` (lowercase hyphenated, 36 chars). The id is generated once, when the archive's SQLite schema is first initialised, and stored in a one-row `archive_identity` table. It is **not** derived from any path, host, account or content. Consequences:
+
+- It is stable across Service restarts and across a restore of the same `db.sqlite`; moving the archive directory does not change it.
+- A fresh archive always has a new id, so a consumer cursor scoped by it cannot be replayed against a different archive by accident.
+- Copying a `db.sqlite` into a **second live archive** duplicates the id. Hermes does not detect or prevent that; a consumer that must distinguish clones needs a separate decision.
+- If the row is missing (an archive that has never had the schema initialised) the tool returns `status: "not_available"` with `error: "archive_identity_missing"`. It never invents an id on read.
+
+A consumer reads the archive id **before** polling the ready feed and scopes its cursor and its evidence references by it.
+
+### `hermes_resolve_evidence`
+
+Resolves the five-member evidence reference a consumer holds to document metadata, without any file path acting as identity or being returned.
+
+```json
+{"archive_id":"<UUID>","document_id":2,"publication_generation":0,
+ "source_sha256":"<64 hex>","publication_sha256":"<64 hex>"}
+```
+
+All five arguments are required. `document_id` is ≥ 1, `publication_generation` is ≥ 0, and both digests are exactly 64 hexadecimal characters (case-insensitive; compared lowercase). Malformed values are JSON-RPC `-32602`. Resolution uses the same verified read as `hermes_get_comprehension`: it re-reads the source bytes and the stored publication, so a missing or altered source is `not_available`, never a silent success.
+
+| `status` | `isError` | Meaning |
+|----------|-----------|---------|
+| `resolved` | no | All five members equal the **current** publication. |
+| `mismatch` | yes | The archive and document are known but at least one member differs. `mismatched` lists the differing members from `publication_generation`, `source_sha256`, `publication_sha256`, in that order. `current` carries the current `archiveId`, `documentId`, `publicationGeneration`, `sourceSha256`, `publicationSha256`. |
+| `archive_mismatch` | yes | `archive_id` is not this archive. Returns only `archiveId`, the id of the archive that answered. |
+| `missing` | yes | No document has that ID (`error: "document_not_found"`). |
+| `not_available` | yes | The document exists but has no readable current publication, or the verified read failed (for example, the source is missing or its bytes no longer match). `error` is a short snake_case code, or `source_or_publication_unavailable`; it never contains a path or exception text. |
+
+A `resolved` reply is:
+
+```json
+{"status":"resolved","archiveId":"<UUID>","documentId":2,"publicationGeneration":0,
+ "sourceSha256":"<64 hex>","publicationSha256":"<64 hex>",
+ "document":{"originalName":"synthetic-fy2026-payslip.txt","sourceType":"watched_folder",
+             "account":null,"providerId":null,"threadId":null},
+ "effectiveMetadata":{"category":"payslips","date":null,"amount":null,"vendor":null}}
+```
+
+`document.originalName` is a file name only (no directory). The reply never contains `savedPath`, `sourcePath` or an absolute path; a path is a location, not an identity. Only the **current** publication resolves: a reference to a superseded publication returns `mismatch` plus the current reference, which is the signal to re-read `hermes_get_comprehension`. `effectiveMetadata` is a current projection outside the publication digest, exactly as in `hermes_get_comprehension`.
+
+#### Evidence-resolution options considered
+
+| Option | Shape | Decision |
+|--------|-------|----------|
+| a | Two read-only tools: `hermes_get_archive_identity` and `hermes_resolve_evidence`. Reuses the verified comprehension read; one new one-row table. | **Implemented**: smallest change that gives a consumer an archive id before it polls and a path-free resolution. |
+| b | Add `archiveId` to every `hermes_get_comprehension` reply and make that tool also resolve. | Rejected. A consumer needs the archive id before its first poll to scope its cursor, and overloading the accessor mixes read-by-ID with verify-by-tuple. |
+| c | Return a Hermes-computed digest of the metadata snapshot. | Deferred. Needs a canonicalisation contract for `effectiveMetadata`; a consumer can hash what it was given. |
+| d | Resolve a **superseded** reference to its historical publication. | Not implemented. Hermes keeps only the current publication; this would need retention of superseded publications and an audit model. Decision for the owner if corrections must be reproducible from the old reference alone. |
+| e | A REST route for the same capability. | Not implemented. MCP over loopback is the supported feed transport; a REST wrapper can follow without changing the contract. |
+
+### Identity, digest and generation semantics
+
+| Term | Exact meaning |
+|------|---------------|
+| Archive id | UUID described above; one per archive. |
+| `document_id` | `documents.id`; stable within the archive, never reused. |
+| Ready `sequence` | Archive-local, strictly increasing integer from an `AUTOINCREMENT` ledger, unique per `(document_id, publication_generation)`. Gaps are normal. Opaque cursor, not a clock. |
+| `publicationGeneration` | Per-document generation at which the **current** canonical publication was produced. The first publication of a document is **generation 0**. A re-comprehension that publishes again has a strictly greater value for that document; consecutive values are not guaranteed. |
+| `generation` | The document's current generation. It can exceed `publicationGeneration` after an embedding-only reflow, which keeps the original origin and its sequence. Fence reads with it; identify evidence with `publicationGeneration`. |
+| `source.sha256` / `sourceSha256` | Lowercase SHA-256 of the original source bytes, verified against the saved file at read time. It does not change when only the publication changes. |
+| `publicationSha256` | Lowercase SHA-256 of the UTF-8 bytes of the exact stored `stage_publications.response_json` string. It changes whenever the stored canonical JSON changes, even by whitespace. |
+
+**Evidence reference (EvidenceRefV1)** is the tuple `(archive_id, document_id, publication_generation, source_sha256, publication_sha256)`. A consumer takes the first three from the ready row and the digests from `hermes_get_comprehension`, then can re-check them at any time with `hermes_resolve_evidence`.
+
+**Republication.** When a document is re-comprehended and a different canonical publication replaces the current one, in a single transaction Hermes: bumps the document generation, withdraws the old outputs, stores the new publication at the new generation, and records a new ready row. Observable effects:
+
+1. The ready feed gains a row with a **later sequence** and the strictly greater `publication_generation`; the old sequence is no longer replayed, because reads only return database-current publications.
+2. `hermes_get_comprehension` returns the new `publicationGeneration` and a **different** `publicationSha256`; `source.sha256` is unchanged when the source bytes are unchanged.
+3. The old tuple resolves as `mismatch` with `mismatched: ["publication_generation","publication_sha256"]` and `current` equal to the new tuple. The new tuple resolves. Other documents' tuples are unaffected.
+4. A consumer that already consumed the old sequence sees the new one after its cursor; one that resets to zero sees only the current row for that document.
+
+Hermes does not say **why** a publication changed and does not mark a correction as a withdrawal of an earlier fact. A document that is withdrawn and never republished stays absent from replay (see the handoff below).
+
+### Payslip field contract
+
+Hermes owns the comprehension schema. `fields` stays open-ended, but the `payslip` prompt asks for these flat snake_case keys; money values are JSON numbers:
+
+| Field | Meaning |
+|-------|---------|
+| `employee`, `employer` | Names as printed on the document. See the [person mapping contract](#person-mapping-contract). |
+| `pay_date`, `period_start`, `period_end` | ISO dates as printed. |
+| `gross_pay`, `tax_withheld`, `net_pay`, `currency` | Amounts and currency as printed. |
+| `super_guarantee` | Printed superannuation guarantee contribution. |
+| `allowances` | Printed total of allowances **already included in** `gross_pay`. |
+| `fringe_benefits` | Printed (reportable) fringe benefits amount. |
+
+`allowances` and `fringe_benefits` are optional: when the document does not print them, they are **omitted**, not written as 0 and not guessed. Hermes reports what the document says. It does not decide whether any amount is taxable, deductible or reportable; that belongs to the consumer.
 
 ### `hermes_get_document_content`
 
@@ -260,9 +350,26 @@ An unavailable source, digest failure or transport error stays explicitly unreso
 
 Reads and replays are at least once. Persist a per-archive idempotency key such as `(document_id, publicationGeneration, publicationSha256)`. Resetting the ready cursor replays **current** candidates, not withdrawn historical publications. The handoff neither certifies model accuracy nor computes a tax return.
 
-The two-document `ReadyDocumentsHttpTests` capture proves ordering and source provenance only. Its synthetic canonical fields use `withheld_tax`, currency `SYN`, and have no `employee` or `pay_date`. It **cannot** satisfy Osprey's salary mapper, which expects `tax_withheld`, an explicitly mapped employee, and a pay date; do not silently rename fields, supply a person, or assume a currency.
+**Evidence references.** Scope the readiness cursor by the archive id from `hermes_get_archive_identity`, read **before** the first poll. Store, with every imported fact, the reference `(archive_id, document_id, publication_generation, source_sha256, publication_sha256)`. Never store a file path as identity: `savedPath` and `sourcePath` are locations that may move; the tuple is the identity. To re-check a stored reference, call `hermes_resolve_evidence`: `resolved` means the evidence is still the current publication; `mismatch` means it was superseded or tampered with (re-read `hermes_get_comprehension` and compare `current`); `archive_mismatch` means the consumer is talking to a different archive.
 
-For the joint transport check, use the [provider-free payslip recipe](../testing-register.md#joint-payslip-recipe-windows-x64). That separate fixture exposes a precomputed `payslip` with a synthetic employee, date, and numeric `gross_pay`, `tax_withheld`, and `super_guarantee`. Only the consumer maps the fixture employee to a person; Hermes does not identify a household member or post a salary transaction.
+### Person mapping contract
+
+Hermes emits **document-derived strings only**: `fields.employee` and `fields.employer` verbatim as printed on the document, plus origin metadata (`source.account`, `providerId`, `threadId`, `sourceType`, the original file name). Hermes never resolves a name to a household member, taxpayer, entity or ledger account; it never normalises names for matching; and it exposes no mapping tool, field or configuration. The consumer owns the mapping and keeps it in its own storage. An unmapped name is **unresolved** in the consumer, not guessed, and not silently attributed to a default person. The synthetic fixture's names are `Fixture Employee A` and `Example Pty Ltd`; the fixture-only mapping `Fixture Employee A → fixture-person-a` belongs to Osprey's test configuration and is not emitted by the fixture.
+
+### Synthetic producer fixture (S1)
+
+`tests/SyntheticFixtures/serve-ready-payslip.mjs` starts the real Service on an IPv4 loopback port with no credentials, serves synthetic payslips, and proves the contract above. The [testing register](../testing-register.md#joint-payslip-recipe-windows-x64) has the exact command, expected values and last recorded run; the [H1 report](../reports/h1-producer-fixture-2026-12.md) has the evidence.
+
+| Document | Source file | Financial year | `pay_date` | `gross_pay` | `tax_withheld` | `super_guarantee` | `allowances` | `fringe_benefits` | `net_pay` |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | `synthetic-fy2025-payslip.txt` | 2025 | 2025-03-15 | 5000 | 1100 | 575 | 150 | 200 | 3900 |
+| 2 | `synthetic-fy2026-payslip.txt` | 2026 | 2025-09-15 | 5200 | 1150 | 598 | 160 | 210 | 4050 |
+
+Both carry `employee: "Fixture Employee A"`, `employer: "Example Pty Ltd"`, `currency: "AUD"`. The Australian financial year is derived by the consumer from `pay_date` (FY *N* runs 1 July *N*−1 to 30 June *N*); Hermes does not emit it. `--verify` additionally **republishes** document 2 as generation 1 with `fringe_benefits: 225` (a synthetic correction, not a model claim) and checks the feed, digests, old-tuple mismatch, restart and teardown. Expected feed before: `[(seq 1, doc 1, gen 0), (seq 2, doc 2, gen 0)]`. After republication, polling from sequence 2 returns `[(seq 3, doc 2, gen 1)]` and a replay from zero returns `[(seq 1, doc 1, gen 0), (seq 3, doc 2, gen 1)]`.
+
+The `ReadyDocumentsHttpTests` and `EvidenceResolutionHttpTests` captures prove ordering, source provenance, identity and resolution in-process. The former's synthetic canonical fields use `withheld_tax`, currency `SYN`, and have no `employee` or `pay_date`. They **cannot** satisfy Osprey's salary mapper, which expects `tax_withheld`, an explicitly mapped employee, and a pay date; do not silently rename fields, supply a person, or assume a currency.
+
+The separate joint fixture is the one for transport checks. Only the consumer maps the fixture employee to a person; Hermes does not identify a household member or post a salary transaction.
 
 ---
 
@@ -287,3 +394,5 @@ For the joint transport check, use the [provider-free payslip recipe](../testing
 | 3 | Can insertion-feed stats estimate outstanding comprehensions? | No. `hermes_get_feed_stats` reports the number of documents, maximum **document ID**, and category counts; none is a readiness watermark. |
 | 4 | Should document deletions be tracked (tombstone records)? | Not for v1 — documents are never deleted |
 | 5 | Should we offer a `hermes_register_consumer` tool for discoverability? | No — consumers are anonymous. Hermes doesn't need to know. |
+| 6 | Should a superseded evidence reference resolve to its historical publication? | Not yet. Only the current publication resolves (a stale tuple is a `mismatch` carrying the current tuple). Historical resolution needs retained superseded publications and an audit model; decide if corrections must be reproducible from the old reference alone. |
+| 7 | Should Hermes detect an archive id duplicated by copying `db.sqlite` into a second live archive? | Not yet. The id is generated once and survives restore; clone detection needs a separate design. |

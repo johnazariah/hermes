@@ -54,12 +54,15 @@ It produces a richer, variable JSON structure:
     "period": "2026-03",
     "gross_pay": 8500.0,
     "tax_withheld": 2100.0,
+    "super_guarantee": 935.0,
+    "allowances": 150.0,
+    "fringe_benefits": 200.0,
     "net_pay": 5550.0
   }
 }
 ```
 
-The `fields` object is intentionally open-ended. Type-specific prompts improve extraction without imposing a global schema registry.
+The `fields` object is intentionally open-ended. Type-specific prompts improve extraction without imposing a global schema registry. For payslips, `allowances` (printed allowances already included in `gross_pay`) and `fringe_benefits` (printed reportable amount) are optional: they are omitted when the document does not print them. See the [payslip field contract](13-document-feed-and-consumers.md#payslip-field-contract).
 
 ## File and Database Outputs
 

@@ -164,7 +164,9 @@ For consumers that need to discover publications rather than insertions,
 the [ready feed](13-document-feed-and-consumers.md#hermes_list_ready_documents)
 orders candidates by durable completion sequence. The feed points to the
 publication origin; only the persisted comprehension accessor verifies the
-source and returns the canonical fields.
+source and returns the canonical fields. A consumer identifies evidence by the
+archive id, document ID, publication generation and the two digests, and can
+re-check it with `hermes_resolve_evidence`; no file path is an identity.
 
 See [24-comprehension-stage.md](24-comprehension-stage.md).
 

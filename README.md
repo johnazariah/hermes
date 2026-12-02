@@ -147,6 +147,10 @@ explicit `HERMES_PORT`. `hermes_search` defaults to keyword mode and also accept
 current indexed vectors. Missing or failed dependencies are reported rather
 than silently substituting keyword results. `hermes_get_comprehension` reads
 already-persisted document fields without invoking a generative model.
+`hermes_get_archive_identity` returns the archive's stable id and
+`hermes_resolve_evidence` resolves a reference `(archive id, document id,
+publication generation, source digest, publication digest)` to document
+metadata without exposing file paths; both are read-only.
 The corresponding HTTP accessor is `GET /api/documents/{id}/comprehension`.
 Its source and canonical-publication digests identify the evidence; separate
 document/publication generations retain original provenance through reembedding.
