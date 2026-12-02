@@ -100,6 +100,14 @@ or live document was opened. Results record behavior and counts, not content.
 
 ## Log
 
+### 2026-12-03 - Synthetic producer complete for Osprey slice S1
+
+- **Changed:** Added a stable archive identity and two read-only MCP tools, one returning the archive id and one resolving an (archive, document, generation, source digest, publication digest) reference to document metadata with no file path. Payslip comprehension now carries `allowances` and `fringe_benefits` beside `super_guarantee`. The fixture serves FY2025 and FY2026 payslips, can republish one as a new generation, and `--verify` proves the whole contract. Design 13 states the digest, generation and person-mapping contracts and lists the resolution options.
+- **Evidence:** Feed `[[1,1,0],[2,2,0]]` became `[[1,1,0],[3,2,1]]` after republication; the new publication digest differs, the source digest is unchanged, and the old tuple resolves as a mismatch carrying the current one. Archive id survived a Service restart. The first publication is generation 0, not 1.
+- **Validation:** Windows-filtered suite: 2153 passed, none failed or skipped. `--verify` and `--verify --build` exited 0 and left no temporary archive or listener. One unfiltered run hit a load timeout in a startup test that passes alone and on rerun. The solution build needs an uninstalled MAUI workload, so supported projects were built directly. Synthetic data only; no account or model connected.
+- **Blockers:** None. A superseded reference does not resolve to historical content and a copied archive database duplicates its id; both are open questions for the owner.
+- **Next:** Osprey adds the two tools to its loopback whitelist, reads the archive id before polling, and decides how to treat generation 0.
+
 ### 2026-12-02 - Provider-free payslip fixture for Osprey review
 
 - **Changed:** Added a Windows x64 recipe to serve one fixed, source-backed payslip over the real read-only MCP transport. The consumer protocol now checkpoints each page in the same transaction as enqueuing all its candidates, before any comprehension fetch.
