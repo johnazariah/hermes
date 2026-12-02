@@ -358,7 +358,7 @@ Hermes emits **document-derived strings only**: `fields.employee` and `fields.em
 
 ### Synthetic producer fixture (S1)
 
-`tests/SyntheticFixtures/serve-ready-payslip.mjs` starts the real Service on an IPv4 loopback port with no credentials, serves synthetic payslips, and proves the contract above. The [testing register](../testing-register.md#joint-payslip-recipe-windows-x64) has the exact command, expected values and last recorded run; the [H1 report](../reports/h1-producer-fixture-2026-12.md) has the evidence.
+`tests/SyntheticFixtures/serve-ready-payslip.mjs` starts the real Service on an IPv4 loopback port with no credentials, serves synthetic payslips, and proves the contract above. The [testing register](../testing-register.md#joint-payslip-recipe-windows-x64) has the exact command, expected values and last recorded run; the [H1 report](../handover/2026-12-03-h1-producer-fixture.md) has the evidence.
 
 | Document | Source file | Financial year | `pay_date` | `gross_pay` | `tax_withheld` | `super_guarantee` | `allowances` | `fringe_benefits` | `net_pay` |
 |---|---|---|---|---|---|---|---|---|---|
