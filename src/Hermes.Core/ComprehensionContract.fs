@@ -63,6 +63,13 @@ module ComprehensionContract =
            providerId = source.ProviderId |> Option.toObj
            threadId = source.ThreadId |> Option.toObj |}
 
+    let effectiveNode (effective: EffectiveMetadata) =
+        JsonSerializer.SerializeToNode(
+            {| category = effective.Category
+               date = effective.Date |> Option.toObj
+               amount = effective.Amount |> Option.toNullable
+               vendor = effective.Vendor |> Option.toObj |})
+
     let successNode (snapshot: Snapshot) : JsonNode =
         let result = JsonObject()
         result["status"] <- JsonValue.Create("available")
@@ -71,11 +78,7 @@ module ComprehensionContract =
         result["publicationGeneration"] <- JsonValue.Create(snapshot.PublicationGeneration)
         result["publicationSha256"] <- JsonValue.Create(snapshot.PublicationSha256)
         result["comprehension"] <- JsonSerializer.SerializeToNode(snapshot.Canonical)
-        result["effectiveMetadata"] <- JsonSerializer.SerializeToNode(
-            {| category = snapshot.Effective.Category
-               date = snapshot.Effective.Date |> Option.toObj
-               amount = snapshot.Effective.Amount |> Option.toNullable
-               vendor = snapshot.Effective.Vendor |> Option.toObj |})
+        result["effectiveMetadata"] <- effectiveNode snapshot.Effective
         result["enrichment"] <- JsonSerializer.SerializeToNode(
             {| status = "unavailable"; reason = "no_document_scoped_attribution" |})
         result

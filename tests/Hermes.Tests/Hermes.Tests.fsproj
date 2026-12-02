@@ -152,6 +152,7 @@
     <Compile Include="TypedSearchHttpTests.fs" />
     <Compile Include="PersistedComprehensionHttpTests.fs" />
     <Compile Include="ReadyDocumentsHttpTests.fs" />
+    <Compile Include="EvidenceResolutionHttpTests.fs" />
     <Compile Include="LocalMcpBoundaryHttpTests.fs" />
     <Compile Include="RetrievalPolicyTests.fs" />
     <Compile Include="RetrievalRaceFixtures.fs" />

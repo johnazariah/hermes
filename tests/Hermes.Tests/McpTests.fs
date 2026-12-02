@@ -551,7 +551,7 @@ let ``McpServer_Dispatch_ToolsList_ReturnsAllTools`` () =
             let doc = JsonDocument.Parse(response)
             let result = doc.RootElement.GetProperty("result")
             let tools = result.GetProperty("tools")
-            Assert.Equal(22, tools.GetArrayLength())
+            Assert.Equal(24, tools.GetArrayLength())
 
             let toolNames =
                 [ for i in 0 .. tools.GetArrayLength() - 1 ->
@@ -564,6 +564,8 @@ let ``McpServer_Dispatch_ToolsList_ReturnsAllTools`` () =
             Assert.Contains("hermes_read_file", toolNames :> seq<string>)
             Assert.Contains("hermes_list_documents", toolNames :> seq<string>)
             Assert.Contains("hermes_list_ready_documents", toolNames :> seq<string>)
+            Assert.Contains("hermes_get_archive_identity", toolNames :> seq<string>)
+            Assert.Contains("hermes_resolve_evidence", toolNames :> seq<string>)
             Assert.Contains("hermes_get_feed_stats", toolNames :> seq<string>)
             Assert.Contains("hermes_get_document_content", toolNames :> seq<string>)
             Assert.DoesNotContain("hermes_legacy_reclassify_page", toolNames :> seq<string>)
