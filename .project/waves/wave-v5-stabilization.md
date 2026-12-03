@@ -100,6 +100,14 @@ or live document was opened. Results record behavior and counts, not content.
 
 ## Log
 
+### 2026-12-03 - Metadata-correction amount made non-integer
+
+- **Changed:** The fixed `correct-metadata` amount is now `"5200.50"` (was `"5200"`), so `effectiveMetadata.amount` reads back `5200.5`. Harness `--verify`, the in-process HTTP tests, design 13, the H1 handover and the testing register carry the new value. Still one command, no configurability, same real pairing, Mutate and revocation path; no production code changed.
+- **Evidence:** An integer-only live fixture hid a consumer-domain gap, since Osprey's canonicaliser rejects non-integer metadata numbers. The amount is deliberately not the payslip's `gross_pay`: the raw publication still reports 5200, asserted by `--verify`. The tuple, both digests, generation 0 and the feed `[[1,1,0],[2,2,0]]` are unchanged. It is a synthetic metadata observation, never a financial fact.
+- **Validation:** Evidence-resolution suite 29 passed. Windows-filtered suite 2170 passed, 1 failed, 2171 total: the known `CanonicalUiStartupTests ... rejects mixed module entries` load timeout again, left as is (3 of 3 pass alone). `--verify --build`, `--verify` and the five `--serve` stdin patterns exited 0 with clean teardown.
+- **Blockers:** None new. Owner decision on the documented S1 race (design 13, open question 8) is still open.
+- **Next:** Osprey pins the new commit.
+
 ### 2026-12-03 - Synthetic metadata-correction driver for the S1 integrity gap
 
 - **Changed:** `serve-ready-payslip.mjs --serve` accepts a second one-shot stdin command, `correct-metadata`, beside `republish`. It edits the FY2026 payslip's vendor, amount and date through the real `POST /api/documents/{id}/correct`, with a genuine Mutate credential: the harness pairs, the shipped owner CLI (`pair-ui`, owner named pipe) approves inside the throwaway config, and the session is revoked afterwards. Nothing in auth was weakened and MCP stays read-only. `--verify` runs it before republication. Design 13, the register and the H1 handover carry the exact request, reply and value semantics.

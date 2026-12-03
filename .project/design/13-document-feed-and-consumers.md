@@ -464,16 +464,16 @@ The harness also shows that the same request **without** a credential gets 401 a
 
 So a field cannot be set to NULL through this API; the value semantics of the result are under [`hermes_get_comprehension`](#hermes_get_comprehension).
 
-**The fixed fixture batch** (FY2026 payslip, document 2; category is deliberately untouched): `extracted_vendor` = `Example Pty Ltd`, `extracted_amount` = `5200`, `extracted_date` = `2025-09-15`, note `Synthetic metadata correction (fixture only)`.
+**The fixed fixture batch** (FY2026 payslip, document 2; category is deliberately untouched): `extracted_vendor` = `Example Pty Ltd`, `extracted_amount` = `"5200.50"`, `extracted_date` = `2025-09-15`, note `Synthetic metadata correction (fixture only)`. The amount is deliberately non-integer and differs from the raw publication's `gross_pay` (5200), so a consumer sees a fractional metadata number and cannot mistake it for the payslip's gross. It is a synthetic metadata observation only, never a financial fact to adopt.
 
 | `effectiveMetadata` of document 2 | Before | After |
 |---|---|---|
 | `category` | `"payslips"` | `"payslips"` |
 | `date` | `null` | `"2025-09-15"` |
-| `amount` | `null` | `5200` (a JSON number) |
+| `amount` | `null` | `5200.5` (a JSON number) |
 | `vendor` | `null` | `"Example Pty Ltd"` |
 
-**Unchanged by the edit, and asserted by `--verify`:** the archive id; document id 2; `publicationGeneration` 0; `sourceSha256` `6d8a676d…efe56`; `publicationSha256` `f3b43d0f…a7836`; the whole `resolved` reply apart from `effectiveMetadata`; the `hermes_get_comprehension` payload apart from `effectiveMetadata`; and the ready feed, which stays `[(1,1,0),(2,2,0)]` with **no new row**. Document 1's metadata stays at the baseline. The correction survives a later republication (the new generation-1 reference resolves with the corrected metadata) and a Service restart. The two stdin commands can run in either order; after a republication the harness resolves the generation-1 reference.
+**Unchanged by the edit, and asserted by `--verify`:** the archive id; document id 2; `publicationGeneration` 0; `sourceSha256` `6d8a676d…efe56`; `publicationSha256` `f3b43d0f…a7836`; the whole `resolved` reply apart from `effectiveMetadata`; the `hermes_get_comprehension` payload apart from `effectiveMetadata` (so the raw publication's `gross_pay` stays 5200, not 5200.5); and the ready feed, which stays `[(1,1,0),(2,2,0)]` with **no new row**. Document 1's metadata stays at the baseline. The correction survives a later republication (the new generation-1 reference resolves with the corrected metadata) and a Service restart. The two stdin commands can run in either order; after a republication the harness resolves the generation-1 reference.
 
 `EvidenceResolutionHttpTests` repeats the guarantees in-process through the same HTTP route, including the 400 and 401 cases and value semantics above. Its in-process seed starts from non-null generated metadata, so those tests assert a change from the baseline rather than from `null`.
 

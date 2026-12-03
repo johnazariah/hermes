@@ -196,8 +196,11 @@ change Osprey sees in `effectiveMetadata` is Hermes's own reply.
 It is a driver for the existing `POST /api/documents/{id}/correct`
 (`DocumentManagement.correctField`), not a correction workflow. The edit is
 fixed and deterministic: document 2 (FY2026), `extracted_vendor` =
-`Example Pty Ltd`, `extracted_amount` = `5200`, `extracted_date` = `2025-09-15`,
-one transaction, category untouched.
+`Example Pty Ltd`, `extracted_amount` = `"5200.50"`, `extracted_date` = `2025-09-15`,
+one transaction, category untouched. The amount is deliberately non-integer and
+differs from the raw publication's `gross_pay` (5200): it is a synthetic
+metadata observation only, never a financial fact to adopt, and it lets a
+consumer prove it accepts fractional metadata numbers.
 
 **Auth: real, nothing bypassed.** `correct` requires `Capability.Mutate`. The
 harness gets one the supported way, inside its own throwaway config dir and
@@ -217,11 +220,11 @@ user, so the harness and the Service must run as the same user, which they do.
 
 ```json
 {"event":"metadata-corrected","documentId":2,
- "request":{"corrections":[{"field":"extracted_vendor","value":"Example Pty Ltd"},{"field":"extracted_amount","value":"5200"},{"field":"extracted_date","value":"2025-09-15"}],"note":"Synthetic metadata correction (fixture only)"},
+ "request":{"corrections":[{"field":"extracted_vendor","value":"Example Pty Ltd"},{"field":"extracted_amount","value":"5200.50"},{"field":"extracted_date","value":"2025-09-15"}],"note":"Synthetic metadata correction (fixture only)"},
  "reply":{"corrected":true},
  "reference":{"archive_id":"<uuid>","document_id":2,"publication_generation":0,"source_sha256":"6d8a676d1108754e46583d44f02aa0dda18defecd2c02dbd385ca0c29c4efe56","publication_sha256":"f3b43d0f5028fec257859ba63dcdfe77abab25485cfe1630e77a1143a2ea7836"},
  "before":{"amount":null,"category":"payslips","date":null,"vendor":null},
- "after":{"amount":5200,"category":"payslips","date":"2025-09-15","vendor":"Example Pty Ltd"},
+ "after":{"amount":5200.5,"category":"payslips","date":"2025-09-15","vendor":"Example Pty Ltd"},
  "feed":[[1,1,0],[2,2,0]]}
 ```
 
@@ -232,13 +235,13 @@ first it is the generation-1 reference, and `feed` is `[[1,1,0],[3,2,1]]`.
 
 | Observation | Before | After |
 | --- | --- | --- |
-| `effectiveMetadata` | `{amount:null, category:"payslips", date:null, vendor:null}` | `{amount:5200, category:"payslips", date:"2025-09-15", vendor:"Example Pty Ltd"}` |
+| `effectiveMetadata` | `{amount:null, category:"payslips", date:null, vendor:null}` | `{amount:5200.5, category:"payslips", date:"2025-09-15", vendor:"Example Pty Ltd"}` |
 | archive id, document id | unchanged | unchanged |
 | `publicationGeneration` | 0 | 0 |
 | `sourceSha256` | `6d8a676d…efe56` | same |
 | `publicationSha256` | `f3b43d0f…a7836` | same |
 | ready feed | `[[1,1,0],[2,2,0]]` | same: **no new ready row** |
-| rest of the `resolved` and `hermes_get_comprehension` replies | | identical apart from `effectiveMetadata` |
+| rest of the `resolved` and `hermes_get_comprehension` replies | | identical apart from `effectiveMetadata`; the raw publication `gross_pay` stays 5200 |
 | document 1 `effectiveMetadata` | baseline | baseline |
 | anonymous `POST /correct` | 401, nothing changed | |
 | revoked token | | 401 |
@@ -263,19 +266,28 @@ Service restart on the same archive. Both are asserted by `--verify`.
   distinguish "never extracted" from "non-numeric correction" for `amount`
   from the reply alone.
 
-**Last validation of this follow-up** (synthetic, Windows x64, this worktree):
+**Amount refinement.** The first version of the driver posted `"5200"`, which
+read back as the integer `5200` and hid a consumer-domain gap: a canonicaliser
+that rejects non-integer metadata numbers would never see one. The fixed amount
+is now `"5200.50"`, which reads back as `5200.5`. It is deliberately not the
+payslip's `gross_pay` (5200, unchanged in the raw publication and asserted by
+`--verify`), so it can never be mistaken for a financial fact. The amount is
+still not configurable, and there is still one command.
+
+**Last validation of this follow-up** (synthetic, Windows x64, this worktree,
+amount `"5200.50"`):
 
 | Command | Exit | Result |
 | --- | --- | --- |
-| `dotnet test tests\Hermes.Tests\Hermes.Tests.fsproj --filter "FullyQualifiedName~EvidenceResolutionHttpTests"` | 0 | 29 passed (15 before, 14 new), 0 failed |
-| `dotnet test tests\Hermes.Tests\Hermes.Tests.fsproj --filter "Platform!=Unix"` | 1 | 2170 passed, 1 failed, 0 skipped, 2171 total (3 m 21 s). The failure is the known `CanonicalUiStartupTests` load timeout |
-| `dotnet test ... --no-build --filter "FullyQualifiedName~CanonicalUiStartupTests"` | 0 | 3 passed, 0 failed |
-| `node tests\SyntheticFixtures\serve-ready-payslip.mjs --verify --build` | 0 | 9 steps passed, 102 s including builds, teardown clean |
-| `node tests\SyntheticFixtures\serve-ready-payslip.mjs --verify` | 0 | 9 steps passed, 13 s, teardown clean |
-| `--serve` with stdin `correct-metadata`, `correct-metadata`, EOF | 0 | `metadata-corrected`, then `correct-metadata-ignored`, clean teardown |
+| `dotnet test tests\Hermes.Tests\Hermes.Tests.fsproj --filter "FullyQualifiedName~EvidenceResolutionHttpTests"` | 0 | 29 passed, 0 failed (the correction and republication tests now assert `5200.5` and that `gross_pay` stays 5200) |
+| `dotnet test tests\Hermes.Tests\Hermes.Tests.fsproj --filter "Platform!=Unix"` | 1 | 2170 passed, 1 failed, 0 skipped, 2171 total (2 m 17 s). The failure is the known `CanonicalUiStartupTests ... rejects mixed module entries` load timeout (it hit its 20 s limit under the full-suite load). It was not suppressed and its timeout was not raised |
+| `dotnet test ... --no-build --filter "FullyQualifiedName~CanonicalUiStartupTests"` | 0 | 3 passed, 0 failed, run alone |
+| `node tests\SyntheticFixtures\serve-ready-payslip.mjs --verify --build` | 0 | 9 steps passed, 49 s including builds, teardown clean |
+| `node tests\SyntheticFixtures\serve-ready-payslip.mjs --verify` | 0 | 9 steps passed, 7 s, teardown clean; `after.amount` is `5200.5` |
+| `--serve` with stdin `correct-metadata`, `correct-metadata`, EOF | 0 | `metadata-corrected` (`amount` 5200.5), plus `correct-metadata-ignored` for the repeat, clean teardown |
 | `--serve` with stdin `republish`, `correct-metadata`, EOF | 0 | `republished` (feed `[[1,1,0],[3,2,1]]`), then `metadata-corrected` on the generation-1 reference, publication digest still `56b369f3…940f6` |
 | `--serve` with stdin `correct-metadata`, `republish`, EOF | 0 | `metadata-corrected` then `republished`, same digests as `--verify` |
-| `--serve` with stdin `republish`, `republish`, EOF | 0 | `republished`, then `republish-ignored` |
+| `--serve` with stdin `republish`, `republish`, EOF | 0 | `republished`, plus `republish-ignored` for the repeat |
 | `--serve` with stdin EOF only | 0 | clean teardown |
 
 Every run ended with `{"teardown":{"serviceExit":{"code":0,"signal":null},"tempRootRemoved":true,"portClosed":true}}`
