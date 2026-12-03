@@ -490,6 +490,17 @@ with archive authority, without global pool clearing, cleanup retries or
 changes to production pooling and preservation assertions. Replacement-head
 Windows proof remains required.
 
+**Follow-up (2026-12-03): `CanonicalUiStartupTests` timeout.** The three cases
+(one fact, one two-case theory) run the real Service in a deployed copy and
+expect it to die on preflight. On Windows that crash waited on Windows Error
+Reporting for about 8 s, so under the parallel suite the second theory case
+exceeded its 20 s limit (also at `65db335`, 1 of 3 full runs). The test now
+starts that child with `SEM_NOGPFAULTERRORBOX` around `Process.Start`. Case count
+and assertions are unchanged; a temporary stderr-text mutation still failed the
+class. Windows-filtered suite after the change: 2171 passed of 2171, three runs;
+the cases take 1.3-3.0 s under load. Details are in
+`.project/handover/2026-12-03-h1-producer-fixture.md`.
+
 ## Integrated typed retrieval and MCP policy — PR #26
 
 The issue #6 feature adds shared keyword/semantic/hybrid HTTP and MCP

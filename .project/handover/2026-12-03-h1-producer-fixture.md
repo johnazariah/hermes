@@ -20,8 +20,12 @@ Branch `johnazariah-hermes-h1-producer-fixture-harness`, based on
 | `92c4165` | test: pin metadata-correction semantics through the real HTTP route (follow-up) |
 
 The report and journal commits follow on the same branch (see
-`git log 65db335..HEAD`). The final commit of the follow-up (docs) is the one to
-pin; its full SHA is in the handoff message.
+`git log 65db335..HEAD`). `4e979e13652cbfdcd232c9c987f5144f360eb6b9` (amount
+refinement, docs) is Osprey's fixed pin and is unchanged. The later
+`CanonicalUiStartupTests` follow-up adds one test-only commit, `test: start the
+crashing service child without Windows Error Reporting`, plus a docs commit on
+top. Neither touches the producer, so the pin does not need to move. Their full
+SHAs are in the handoff message.
 
 ## Startup, verify, teardown (one command each)
 
@@ -68,8 +72,10 @@ Validation caveats, all unrelated to this change:
   message says to use `--filter "Platform!=Unix"` on Windows. The fifth was
   `CanonicalUiStartupTests` ("rejects mixed module entries"), a 21 s
   process-wait timeout during the parallel run. It passed 3/3 in isolation and
-  the whole filtered suite passed on the rerun above, so I treat it as a load
-  flake. The first filtered run (1 failed, 2152 passed) is the one that hit it.
+  the whole filtered suite passed on the rerun above. The first filtered run
+  (1 failed, 2152 passed) is the one that hit it. I first called this a load
+  flake. The later diagnosis (section "CanonicalUiStartupTests timeout") shows
+  it is a pre-existing Windows Error Reporting stall that load only amplifies.
 - The repo docs still quote 867 discovered tests. That figure is stale. It was
   not touched.
 
@@ -280,7 +286,7 @@ amount `"5200.50"`):
 | Command | Exit | Result |
 | --- | --- | --- |
 | `dotnet test tests\Hermes.Tests\Hermes.Tests.fsproj --filter "FullyQualifiedName~EvidenceResolutionHttpTests"` | 0 | 29 passed, 0 failed (the correction and republication tests now assert `5200.5` and that `gross_pay` stays 5200) |
-| `dotnet test tests\Hermes.Tests\Hermes.Tests.fsproj --filter "Platform!=Unix"` | 1 | 2170 passed, 1 failed, 0 skipped, 2171 total (2 m 17 s). The failure is the known `CanonicalUiStartupTests ... rejects mixed module entries` load timeout (it hit its 20 s limit under the full-suite load). It was not suppressed and its timeout was not raised |
+| `dotnet test tests\Hermes.Tests\Hermes.Tests.fsproj --filter "Platform!=Unix"` | 1 | 2170 passed, 1 failed, 0 skipped, 2171 total (2 m 17 s). The failure is the known `CanonicalUiStartupTests ... rejects mixed module entries` load timeout (it hit its 20 s limit under the full-suite load). It was not suppressed and its timeout was not raised. Diagnosed and fixed afterwards: see "CanonicalUiStartupTests timeout" |
 | `dotnet test ... --no-build --filter "FullyQualifiedName~CanonicalUiStartupTests"` | 0 | 3 passed, 0 failed, run alone |
 | `node tests\SyntheticFixtures\serve-ready-payslip.mjs --verify --build` | 0 | 9 steps passed, 49 s including builds, teardown clean |
 | `node tests\SyntheticFixtures\serve-ready-payslip.mjs --verify` | 0 | 9 steps passed, 7 s, teardown clean; `after.amount` is `5200.5` |
@@ -293,6 +299,108 @@ amount `"5200.50"`):
 Every run ended with `{"teardown":{"serviceExit":{"code":0,"signal":null},"tempRootRemoved":true,"portClosed":true}}`
 and left no temp root and no `Hermes.Service` or `pair-ui` process. No secret
 appears in any output or document.
+
+## CanonicalUiStartupTests timeout (follow-up diagnosis)
+
+The case `Actual service rejects mixed module entries before creating its archive`
+kept failing in full-suite runs and passing alone. Verdict: **pre-existing, not
+caused by H1, and not load alone.** The test crashes the service on purpose, and
+Windows Error Reporting (WER) holds each crashed child for about 8 s. Full-suite
+concurrency stretches that past the test's 20 s limit. Fixed in the test only.
+Producer, service and Osprey's pin `4e979e1` are untouched.
+
+**Mechanism.**
+
+1. The test copies 90 DLLs into a throwaway `deployed` directory and runs
+   `dotnet exec Hermes.Service.dll` there with a bad web bundle. `runService`
+   fails its canonical-UI preflight and throws (`Program.fs`,
+   `CanonicalUi.preflight ... |> Result.defaultWith invalidOp`). The exception
+   is unhandled, so the process dies with exit code `0xE0434352`. No archive,
+   port or pipe exists yet.
+2. Windows hands the dying `dotnet.exe` to WER. `WerFault.exe -u -p <pid> -s <n>`
+   appears within 0.7 s and the child stays alive until it finishes.
+3. Probe, same deployed layout, `Process.Start` with redirected streams from
+   PowerShell, same environment as the test:
+
+   | Child error mode | Child exit | WerFault | Stderr |
+   | --- | --- | --- | --- |
+   | default (what the xUnit host passes on) | 8.71 s, 8.31 s (7.1-8.1 s in three earlier probes) | seen at 0.6-0.7 s | `Canonical React UI unavailable ...` |
+   | `SEM_NOGPFAULTERRORBOX` set in the parent first, inherited | 0.39 s | none seen | same message |
+
+   A child started from Node `spawn` exited in 0.12-0.15 s (5 runs). I did not
+   investigate why; the harness never crashes its service on purpose.
+4. xUnit runs about 20 test classes at once on this 20-CPU machine. Under that
+   load the same child took 13-26 s in the trx results, against a 20 s limit.
+   This is the only test that crashes a child on purpose. `OwnedServiceProcess`,
+   `LocalReindexProcess` and `OwnerControlPipeRestart` start children that do not.
+
+**Ruled out.**
+
+- *H1 coupling.* `git diff 65db335 4e979e1` leaves the test,
+  `CanonicalUiTestSupport.fs`, `Program.fs`, `CanonicalUi.fs` and every package
+  reference alone. The test project gained one `Compile` line, for the
+  in-process `EvidenceResolutionHttpTests` (+29 tests). Both commits deploy 90
+  DLLs. No test starts the Node harness. The baseline below fails without H1.
+- *Process or directory cleanup.* After every run here, passing or failing, no
+  `Hermes.Service`, `pair-ui` or Node process was left, and no
+  `hermes-canonical-ui-*` temp root dated 12-03 was left. `readResult` kills the
+  child tree in `finally`. (Stale roots dated 12-01 from earlier runs exist;
+  they predate this work and were not touched by it.)
+- *Shared state.* Each case uses its own GUID root, config and working
+  directory. Port 21741 is never reached because the child dies before binding.
+  Auth is not involved.
+
+**Baseline comparison.** `65db335` (PR #34 head, no H1 code) was extracted with
+`git archive` into `%TEMP%` and built there. The React `dist` was copied in from
+this worktree because the Service build requires it. Nothing in any other
+worktree was touched, and the checkout was deleted afterwards. Command each
+time: `dotnet test tests\Hermes.Tests\Hermes.Tests.fsproj --no-build --filter "Platform!=Unix"`.
+
+| Checkout | Run | Exit | Counts | This class's cases |
+| --- | --- | --- | --- | --- |
+| `65db335` | 1 | 1 | 2140 passed, 2 failed, 2142 total, 2 m 21 s | 20.8 s FAIL, 8.8 s, 21.6 s FAIL |
+| `65db335` | 2 | 0 | 2142 passed, 2142 total, 2 m 29 s | 13.4 s, 7.7 s, 9.6 s |
+| `65db335` | 3 | 0 | 2142 passed, 2142 total, 2 m 14 s | 7.9 s, 16.4 s, 16.4 s |
+| `4e979e1`, before the fix (trx run) | 1 | 1 | 2170 passed, 1 failed, 2171 total, 2 m 53 s | 9.0 s, 13.3 s, 25.8 s FAIL |
+
+The failure exists without H1 (1 of 3 baseline runs). Even the passing baseline
+runs spent 8-16 s per case, so the test never had real headroom.
+
+**Fix** (`tests\Hermes.Tests\CanonicalUiStartupTests.fs`, test only). A private
+`ErrorMode.startWithoutErrorReporting` starts the child with
+`SEM_NOGPFAULTERRORBOX` (0x0002, OR-ed into the current mode) set only around
+`child.Start()`, under a lock, and restores the previous mode in `finally`. The
+child inherits the flag. Other platforms start as before. It extends the file's
+existing `DOTNET_DbgEnableMiniDump=0`, which was already trying to avoid
+crash-dump cost. Not changed: the 20 s timeout, parallelism, the assertions, the
+service, and the crash itself (same exit code, same stderr). No sleep, no skip.
+
+**The assertion still runs.** With `"Invalid index.html"` temporarily changed to
+`"Invalid index.html MUTANT"`, the class failed in 1 s (exit 1, 2 failed, 1
+passed) with `Assert.Contains() Failure: Sub-string not found` for both
+InlineData cases, which means the check reads the real child stderr. The
+mutation was reverted before the runs below.
+
+**Results after the fix.**
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `dotnet test ... --no-build --filter "FullyQualifiedName~CanonicalUiStartupTests"` (twice) | 0, 0 | 3 passed each; 7 s and 5 s wall (cases 0.5-0.9 s), was 22 s |
+| `dotnet test ... --no-build --filter "Platform!=Unix"` run 1 | 0 | 2171 passed, 0 failed, 2171 total, 2 m 47 s; cases 1.5 s, 1.6 s, 1.7 s |
+| same, run 2 | 0 | 2171 passed, 2171 total, 3 m 55 s; cases 1.3 s, 1.5 s, 2.5 s |
+| same, run 3 | 0 | 2171 passed, 2171 total, 2 m 42 s; cases 1.9 s, 2.2 s, 3.0 s |
+
+Run 2's total was slower, but its cases took 1.3-2.5 s, so that time was spent
+elsewhere (other load on this shared machine), not in this test. Three green
+runs cannot prove a one-in-three flake is gone on their own. The evidence is the
+mechanism, the mutation check, and the drop from 8-26 s to 1.3-3.0 s per case
+under the same full-suite load.
+
+**Not decided here.** The Service ends a failed canonical-UI preflight with an
+unhandled exception, so a real Windows user with a bad bundle also gets a WER
+crash report instead of a plain exit. Printing the message and exiting non-zero
+from `main` would remove that, and would make the test fix unnecessary. That is
+a production behaviour change outside this bounded follow-up, so I left it.
 
 ## Findings for the consumer
 

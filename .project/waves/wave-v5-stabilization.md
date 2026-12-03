@@ -100,6 +100,14 @@ or live document was opened. Results record behavior and counts, not content.
 
 ## Log
 
+### 2026-12-03 - CanonicalUiStartupTests timeout diagnosed and fixed in the test
+
+- **Changed:** `CanonicalUiStartupTests.fs` starts the deliberately crashing service child with `SEM_NOGPFAULTERRORBOX` set only around `Process.Start` (restored in `finally`, under a lock; other platforms unchanged). The 20 s timeout, parallelism, assertions, service and producer are untouched. The H1 handover has a new section with the mechanism, baseline and results. Osprey's pin `4e979e1` is unchanged.
+- **Evidence:** The test makes `Hermes.Service` throw on preflight, so the child dies with an unhandled exception and Windows Error Reporting holds it for about 8 s (`WerFault` seen at 0.6-0.7 s). With the flag inherited the same child exits in 0.39 s with the same stderr. Full-suite concurrency stretches the 8 s past the 20 s limit. It is pre-existing: a clean `65db335` checkout (no H1 code) failed both InlineData cases in 1 of 3 full runs (20.8 s and 21.6 s), and its passing runs still took 8-16 s per case. A deliberate mutation of the expected stderr text failed the class in 1 s, so the real assertion still runs.
+- **Validation:** `dotnet test tests\Hermes.Tests\Hermes.Tests.fsproj --no-build --filter "Platform!=Unix"` three times after the fix: exit 0 each, 2171 passed of 2171, cases 1.3-3.0 s instead of 8-26 s. The class alone: 3 passed twice, about 2 s.
+- **Blockers:** None. Not decided: whether the Service should exit with a plain non-zero code on a failed canonical-UI preflight instead of crashing (a real user also gets a WER report today). That is a production change and was left. Owner decision on the documented S1 race (design 13, open question 8) is still open.
+- **Next:** Osprey keeps its pin; this commit only removes the flaky verification.
+
 ### 2026-12-03 - Metadata-correction amount made non-integer
 
 - **Changed:** The fixed `correct-metadata` amount is now `"5200.50"` (was `"5200"`), so `effectiveMetadata.amount` reads back `5200.5`. Harness `--verify`, the in-process HTTP tests, design 13, the H1 handover and the testing register carry the new value. Still one command, no configurability, same real pairing, Mutate and revocation path; no production code changed.
