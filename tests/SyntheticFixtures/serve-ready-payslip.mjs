@@ -1,13 +1,15 @@
 // Isolated joint-consumer fixture. No configuration, source path or provider URL is accepted from callers.
 //   node tests\SyntheticFixtures\serve-ready-payslip.mjs --verify [--build]
 //   node tests\SyntheticFixtures\serve-ready-payslip.mjs --serve  [--build]
+// --serve stdin commands (one per line, each runs once): "republish" (new generation of the FY2026 payslip) and
+// "correct-metadata" (metadata-only edit of the FY2026 payslip through the real authenticated correction API).
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -20,7 +22,8 @@ const [mode, ...extra] = args.filter(arg => arg !== '--build');
 assert(process.platform === 'win32' && process.arch === 'x64', 'This fixture recipe is validated for Windows x64.');
 if (!['--verify', '--serve'].includes(mode) || extra.length) {
   throw new Error('Use --verify (prove the contract, then stop) or --serve (prove it, then serve; stdin line "republish" '
-    + 'publishes the correction; Ctrl+C, stdin EOF or ten minutes stops) with an optional --build.');
+    + 'publishes the correction, stdin line "correct-metadata" edits the FY2026 metadata; Ctrl+C, stdin EOF or ten '
+    + 'minutes stops) with an optional --build.');
 }
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const dll = join(repo, 'src', 'Hermes.Service', 'bin', 'Release', 'net9.0', 'Hermes.Service.dll');
@@ -48,6 +51,19 @@ const documents = [
 const correctedFields = { ...documents[1].fields, fringe_benefits: 225 };
 const republication = { name: documents[1].name, fields: correctedFields,
   canonical: documents[1].canonicalOf('Synthetic republication: fringe_benefits corrected', correctedFields) };
+// Metadata-only edit of the FY2026 payslip: three of the four correctable columns, one transaction, category untouched.
+// The API takes every value as a JSON string; the amount is stored in a REAL column and read back as a number.
+const baselineMetadata = { category: 'payslips', date: null, amount: null, vendor: null };
+const metadataCorrection = {
+  corrections: [
+    { field: 'extracted_vendor', value: person.employer },
+    { field: 'extracted_amount', value: String(documents[1].fields.gross_pay) },
+    { field: 'extracted_date', value: documents[1].fields.pay_date },
+  ],
+  note: 'Synthetic metadata correction (fixture only)',
+};
+const correctedMetadata = { category: 'payslips', date: documents[1].fields.pay_date, amount: documents[1].fields.gross_pay, vendor: person.employer };
+let expectedMetadata = baselineMetadata;
 const australianFinancialYear = date => { const [year, month] = date.split('-').map(Number); return month >= 7 ? year + 1 : year; };
 
 // ─── Process plumbing ─────────────────────────────────────────────────────────
@@ -192,6 +208,119 @@ function assertNoPaths(value) {
   assert(!/[A-Za-z]:[\\/]/.test(raw), `Drive path leaked: ${raw}`);
 }
 
+// ─── Real authenticated correction (Capability.Mutate) ───────────────────────
+// The Service is the product binary with production auth. The only way to a Mutate credential is the shipped
+// pairing protocol: this fixture creates a pairing, the owner CLI (`pair-ui`, owner control pipe, throwaway config
+// dir + port) approves it, and the fixture exchanges it for a short-lived Bearer. Nothing is bypassed or enabled.
+function httpJson(method, path, { headers = {}, body } = {}) {
+  assertRunning();
+  const payload = body === undefined ? undefined : JSON.stringify(body);
+  return new Promise((resolve, reject) => {
+    const req = httpRequest({ host: loopback, port, method, path, agent: false, timeout: 5000,
+      headers: { ...(payload === undefined ? {} : { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) }), ...headers } }, res => {
+      const chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        let json;
+        try { json = text ? JSON.parse(text) : undefined; } catch { json = undefined; }
+        resolve({ status: res.statusCode, json });
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error(`${method} ${path} timed out`)));
+    req.on('error', reject);
+    req.end(payload);
+  });
+}
+
+// Diagnostics never carry a body that could hold a credential: status and machine error code only.
+const brief = reply => `HTTP ${reply.status} ${reply.json?.error ?? reply.json?.code ?? ''}`.trim();
+
+async function ownerApprove(userCode) {
+  const proc = spawn('dotnet', [dll, 'pair-ui', userCode, '--config-dir', join(root, 'config'), '--port', String(port)],
+    { cwd: root, env, stdio: ['pipe', 'pipe', 'pipe'], signal: stop.signal, timeout: 60_000 });
+  let log = '';
+  let helperError;
+  for (const stream of [proc.stdout, proc.stderr]) stream.on('data', chunk => { log = (log + chunk.toString()).slice(-1000); });
+  proc.once('error', error => { helperError = error; });
+  proc.stdin.end('YES\n');
+  const [code] = await once(proc, 'close');
+  if (helperError) throw helperError;
+  assert.equal(code, 0, `Owner approval (pair-ui) exited ${code}: ${log}`);
+}
+
+async function openMutateSession() {
+  const origin = `http://${loopback}:${port}`;
+  const status = await httpJson('GET', '/api/access');
+  assert(status.status === 200 && status.json.state === 'anonymous', `Unexpected access status: ${brief(status)}`);
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = createHash('sha256').update(verifier, 'utf8').digest('base64url');
+  const created = await httpJson('POST', '/api/access/pairings', { headers: { Origin: origin },
+    body: { version: 1, instanceId: status.json.instanceId, challenge, requestedCapabilities: ['mutate'] } });
+  assert.equal(created.status, 201, `Pairing was not created: ${brief(created)}`);
+  await ownerApprove(created.json.userCode);
+  const exchange = () => httpJson('POST', `/api/access/pairings/${created.json.pairingId}/exchange`, { headers: { Origin: origin },
+    body: { version: 1, instanceId: status.json.instanceId, verifier } });
+  const deadline = Date.now() + 30_000;
+  for (let reply = await exchange(); ; reply = await exchange()) {
+    if (reply.status === 201) {
+      assert.equal(reply.json.tokenType, 'Bearer');
+      assert.deepEqual(reply.json.capabilities, ['mutate']);
+      return { headers: { Authorization: `Bearer ${reply.json.accessToken}` }, capabilities: reply.json.capabilities };
+    }
+    assert(reply.status === 202 && Date.now() < deadline, `Pairing exchange failed: ${brief(reply)}`);
+    await delay(500);
+  }
+}
+
+const resolveNow = (url, reference) => rpc(url, 'hermes_resolve_evidence', reference);
+
+// Edits the metadata of the FY2026 payslip through POST /api/documents/{id}/correct and proves that nothing but
+// effectiveMetadata moved: same tuple, same canonical publication, same feed, no new ready row.
+async function correctMetadata(url, live) {
+  const { reference, other } = live;
+  const path = `/api/documents/${reference.document_id}/correct`;
+  const resolvedBefore = await resolveNow(url, reference);
+  assert.equal(resolvedBefore.status, 'resolved');
+  assert.deepEqual(resolvedBefore.effectiveMetadata, expectedMetadata);
+  assert.notDeepEqual(expectedMetadata, correctedMetadata, 'The metadata correction was already applied');
+  const documentBefore = await rpc(url, 'hermes_get_comprehension', { document_id: reference.document_id });
+  const feedBefore = await ready(url, 0, 100);
+
+  const anonymous = await httpJson('POST', path, { body: metadataCorrection });
+  assert.equal(anonymous.status, 401, `Anonymous correction must be refused: ${brief(anonymous)}`);
+  assert.deepEqual((await resolveNow(url, reference)).effectiveMetadata, expectedMetadata);
+
+  const session = await openMutateSession();
+  const corrected = await httpJson('POST', path, { headers: session.headers, body: metadataCorrection });
+  assert.equal(corrected.status, 200, `Correction failed: ${brief(corrected)}`);
+  assert.deepEqual(corrected.json, { corrected: true });
+  const revoked = await httpJson('DELETE', '/api/access/session', { headers: session.headers });
+  assert.equal(revoked.status, 204, `Session was not revoked: ${brief(revoked)}`);
+  const reused = await httpJson('POST', path, { headers: session.headers, body: metadataCorrection });
+  assert.equal(reused.status, 401, `A revoked credential must be refused: ${brief(reused)}`);
+
+  const resolvedAfter = await resolveNow(url, reference);
+  assert.equal(resolvedAfter.status, 'resolved');
+  assert.deepEqual(resolvedAfter.effectiveMetadata, correctedMetadata);
+  assert.deepEqual({ ...resolvedAfter, effectiveMetadata: undefined }, { ...resolvedBefore, effectiveMetadata: undefined });
+  assert.equal(resolvedAfter.archiveId, reference.archive_id);
+  assert.deepEqual({ archiveId: resolvedAfter.archiveId, documentId: resolvedAfter.documentId, publicationGeneration: resolvedAfter.publicationGeneration,
+    sourceSha256: resolvedAfter.sourceSha256, publicationSha256: resolvedAfter.publicationSha256 }, currentOf(reference));
+  const documentAfter = await rpc(url, 'hermes_get_comprehension', { document_id: reference.document_id });
+  assert.deepEqual({ ...documentAfter, effectiveMetadata: undefined }, { ...documentBefore, effectiveMetadata: undefined });
+  assert.deepEqual(documentAfter.effectiveMetadata, correctedMetadata);
+  const feedAfter = await ready(url, 0, 100);
+  assert.deepEqual(feedAfter, feedBefore, 'A metadata-only edit must not add or change a ready row');
+  assert.deepEqual((await resolveNow(url, other)).effectiveMetadata, baselineMetadata, 'The other payslip must be untouched');
+  assertNoPaths(resolvedAfter);
+  expectedMetadata = correctedMetadata;
+  step('metadata correction: anonymous POST is 401; owner-approved Mutate session edits effectiveMetadata only; '
+    + 'tuple, canonical publication and feed are unchanged; revoked credential is 401');
+  return { documentId: reference.document_id, request: metadataCorrection, reply: corrected.json, reference,
+    before: resolvedBefore.effectiveMetadata, after: resolvedAfter.effectiveMetadata, feed: feedAfter };
+}
+
 // ─── Contract proofs ──────────────────────────────────────────────────────────
 async function verifyTools(url) {
   const listing = await post(url, { method: 'tools/list' });
@@ -251,6 +380,7 @@ async function verifyDocument(url, archiveId, row, spec) {
     sourceSha256: resolved.sourceSha256, publicationSha256: resolved.publicationSha256 }, currentOf(reference));
   assert.equal(resolved.document.originalName, spec.name);
   assert.equal(resolved.document.sourceType, 'watched_folder');
+  assert.deepEqual(resolved.effectiveMetadata, baselineMetadata);
   assertNoPaths(resolved);
   return { reference, comprehension: data.comprehension };
 }
@@ -309,8 +439,10 @@ async function republish(url, initial) {
   assert(stale.isError && stale.data.status === 'mismatch');
   assert.deepEqual(stale.data.mismatched, ['publication_generation', 'publication_sha256']);
   assert.deepEqual(stale.data.current, currentOf(reference));
-  assert.equal((await rpc(url, 'hermes_resolve_evidence', reference)).status, 'resolved');
-  assert.equal((await rpc(url, 'hermes_resolve_evidence', evidence[0].reference)).status, 'resolved');
+  const current = await rpc(url, 'hermes_resolve_evidence', reference);
+  assert.equal(current.status, 'resolved');
+  assert.deepEqual(current.effectiveMetadata, expectedMetadata, 'Republication must not reset or invent metadata');
+  assert.deepEqual((await rpc(url, 'hermes_resolve_evidence', evidence[0].reference)).effectiveMetadata, baselineMetadata);
   step('republication: new generation, new publication digest, later ready sequence, old tuple is a mismatch');
   return { feed: replay, reference, previous: evidence[1].reference };
 }
@@ -322,8 +454,10 @@ async function verifyRestart(url, archiveId, replayed) {
   await waitForIdentity(url);
   assert.equal(await verifyIdentity(url), archiveId);
   assert.deepEqual(await ready(url, 0, 100), replayed.feed);
-  assert.equal((await rpc(url, 'hermes_resolve_evidence', replayed.reference)).status, 'resolved');
-  step('restart keeps the archive id, the ready feed and the republished reference');
+  const restored = await rpc(url, 'hermes_resolve_evidence', replayed.reference);
+  assert.equal(restored.status, 'resolved');
+  assert.deepEqual(restored.effectiveMetadata, expectedMetadata);
+  step('restart keeps the archive id, the ready feed, the republished reference and the corrected metadata');
   return first;
 }
 
@@ -357,16 +491,30 @@ async function prepare() {
 }
 
 async function serve(url, initial) {
-  console.log('Synthetic fixture ready for Osprey. Type "republish" + Enter to publish the correction; Ctrl+C, stdin EOF or ten minutes stops it.');
-  let published = false;
+  console.log('Synthetic fixture ready for Osprey. Stdin commands (each runs once): "republish" publishes the FY2026 correction as '
+    + 'generation 1; "correct-metadata" edits its metadata only. Ctrl+C, stdin EOF or ten minutes stops it.');
+  const live = { archiveId: initial.archiveId, reference: initial.evidence[1].reference, other: initial.evidence[0].reference };
+  const commands = {
+    republish: async () => {
+      const { feed, reference, previous } = await republish(url, initial);
+      live.reference = reference;
+      return { event: 'republished', feed: shape(feed), reference, previous };
+    },
+    'correct-metadata': async () => {
+      const done = await correctMetadata(url, live);
+      return { event: 'metadata-corrected', documentId: done.documentId, request: done.request, reply: done.reply,
+        reference: done.reference, before: done.before, after: done.after, feed: shape(done.feed) };
+    },
+  };
+  const seen = new Set();
   let pending = Promise.resolve();
   const lines = createInterface({ input: process.stdin });
   lines.on('line', line => {
-    if (line.trim() !== 'republish') return;
-    if (published) { console.log(JSON.stringify({ event: 'republish-ignored', reason: 'already published' })); return; }
-    published = true;
-    pending = republish(url, initial)
-      .then(({ feed, reference, previous }) => console.log(JSON.stringify({ event: 'republished', feed: shape(feed), reference, previous })))
+    const command = line.trim();
+    if (!Object.hasOwn(commands, command)) return;
+    if (seen.has(command)) { console.log(JSON.stringify({ event: `${command}-ignored`, reason: 'already applied' })); return; }
+    seen.add(command);
+    pending = pending.then(async () => console.log(JSON.stringify(await commands[command]())))
       .catch(error => { fatal = error; stop.abort(); });
   });
   lines.on('close', () => { pending.finally(() => stop.abort()); });
@@ -395,9 +543,12 @@ try {
     documents: documents.map((spec, index) => ({ name: spec.name, financialYear: spec.financialYear, reference: initial.evidence[index].reference })) }));
   if (mode === '--serve') await serve(url, initial);
   else {
+    const corrected = await correctMetadata(url, { archiveId: initial.archiveId, reference: initial.evidence[1].reference, other: initial.evidence[0].reference });
     const after = await republish(url, initial);
     stopped = await verifyRestart(url, initial.archiveId, after);
-    console.log(JSON.stringify({ republished: { feed: shape(after.feed), previous: after.previous, current: after.reference }, steps }));
+    console.log(JSON.stringify({ metadataCorrected: { documentId: corrected.documentId, request: corrected.request, reply: corrected.reply,
+      reference: corrected.reference, before: corrected.before, after: corrected.after, feed: shape(corrected.feed) },
+      republished: { feed: shape(after.feed), previous: after.previous, current: after.reference }, steps }));
   }
 } catch (error) {
   failed = !stop.signal.aborted || Boolean(fatal);
