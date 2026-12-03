@@ -100,6 +100,22 @@ or live document was opened. Results record behavior and counts, not content.
 
 ## Log
 
+### 2026-12-02 - Provider-free payslip fixture for Osprey review
+
+- **Changed:** Added a Windows x64 recipe to serve one fixed, source-backed payslip over the real read-only MCP transport. The consumer protocol now checkpoints each page in the same transaction as enqueuing all its candidates, before any comprehension fetch.
+- **Evidence:** In the separate AUD fixture the Service returned document 1, readiness sequence 1, publication generation 0, the original text, and the expected source and stored-publication digests. Both source and canonical fields explicitly include zero super guarantee. The original two-document SYN fixture is unchanged.
+- **Validation:** Release build succeeded with zero warnings/errors; all 231 scoped cases passed, none skipped. `--verify` returned an empty resumed page and removed its temporary archive and listener. `--serve` stopped on standard-input EOF. No model or account was connected.
+- **Blockers:** The Hermes check does not exercise the Osprey mapper or establish tax-filing readiness.
+- **Next:** Run the isolated Osprey review import against the printed ephemeral endpoint using only the fixture person map.
+
+### 2026-12-02 - Delayed financial documents discoverable by publication sequence
+
+- **Changed:** Added a consumer-owned-cursor MCP readiness feed. Commit of a deep stage completion and creation of its sequence position are atomic; upgrades backfill current attributable publications. The insertion feed and source/evidence accessor retain their existing contracts.
+- **Evidence:** On `e0b8473` the real category-filtered insertion query returned document 2, then no rows after document 1 acquired the same category; only replay found both. In the new loopback MCP test, the next readiness page returned document 1, with its own immutable source hash. Design 13 specifies origin matching, refresh after metadata corrections, and unresolved withdrawals.
+- **Validation:** 231 focused Windows tests passed (11 new; zero failures/skips), including upgrade/reopen, rollback, republication and an operator correction that changes effective metadata but not the publication digest. Used only synthetic files, DBs, and fixed model responses; did not launch the Service executable or access a real archive/provider.
+- **Blockers:** This does not establish model accuracy, a live Osprey connection, or filing readiness.
+- **Next:** Connect Osprey's durable importer to this read-only transport and verify the same synthetic source/evidence round trip across both applications.
+
 ### 2026-12-01 - Runtime admission restacked as an unwired Servicing library
 
 - **Decision:** I tried wiring admission into the Service and Tray entry points and stopped at the evidence gate. The coordinator chose the library-only layer: carry `Hermes.Servicing`, its standalone tests and design 33. This layer does not carry Service or Tray references, adapters (`StartupAdmission.fs`, `NativeStartupGate.cs`), entry-point wiring, harness changes, installer work or relaxed admission semantics. It enforces nothing at startup.

@@ -91,3 +91,34 @@ module internal McpRetrieval =
         |> Result.mapError McpTools.InvalidArguments
         |> Result.map (readRequested db fs archiveDir)
         |> Result.defaultWith (Error >> Task.FromResult)
+
+    let private boundedInteger (fields: JsonObject) key fallback lower upper =
+        match fields.TryGetPropertyValue(key) with
+        | false, _ -> Ok fallback
+        | true, _ ->
+            McpTools.Args.requiredInteger fields key
+            |> Result.bind (fun value ->
+                if value >= lower && value <= upper then Ok value
+                else Error $"{key} must be between {lower} and {upper}")
+
+    let private readyPage (fields: JsonObject) =
+        boundedInteger fields "since_sequence" 0L 0L Int64.MaxValue
+        |> Result.bind (fun cursor ->
+            boundedInteger fields "limit" 100L 1L 100L |> Result.map (fun count -> cursor, count))
+
+    let private readReady db (cursor, count) =
+        task {
+            let! rows = ReadyDocuments.read db cursor count
+            let payload = JsonArray()
+            for row in rows do
+                payload.Add(JsonSerializer.SerializeToNode(
+                    {| sequence = row.Sequence; document_id = row.DocumentId
+                       publication_generation = row.PublicationGeneration |}))
+            return Ok(payload :> JsonNode)
+        }
+
+    let readyDocuments db (arguments: JsonNode) : Task<Result<JsonNode, McpTools.ToolFailure>> =
+        readyPage (arguments.AsObject())
+        |> Result.mapError McpTools.InvalidArguments
+        |> Result.map (readReady db)
+        |> Result.defaultWith (Error >> Task.FromResult)

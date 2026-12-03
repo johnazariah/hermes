@@ -73,6 +73,13 @@ module McpServer =
         p["description"] <- JsonValue.Create(desc)
         p
 
+    let private boundedIntProp desc (minimum: int64) (maximum: int64) (fallback: int64) =
+        let prop = intProp desc
+        prop["minimum"] <- JsonValue.Create(minimum)
+        prop["maximum"] <- JsonValue.Create(maximum)
+        prop["default"] <- JsonValue.Create(fallback)
+        prop
+
     let private boolProp (desc: string) : JsonObject =
         let p = JsonObject()
         p["type"] <- JsonValue.Create("boolean")
@@ -148,6 +155,15 @@ module McpServer =
                     [ "since_id", intProp "Cursor position — returns docs with id > this value (default 0)"
                       "category", stringProp "Filter by category (optional)"
                       "limit", intProp "Maximum results (default 100)" ]
+                    [] }
+          { Name = "hermes_list_ready_documents"
+            Capability = McpAccess.Read
+            Description =
+                "Discover current deep comprehension publications in completion order. Fetch source evidence with hermes_get_comprehension and match publicationGeneration."
+            InputSchema =
+                mkSchema
+                    [ "since_sequence", boundedIntProp "Exclusive readiness sequence; not a document ID" 0L Int64.MaxValue 0L
+                      "limit", boundedIntProp "Maximum candidates" 1L 100L 100L ]
                     [] }
           { Name = "hermes_get_feed_stats"
             Capability = McpAccess.Read
@@ -514,6 +530,7 @@ module McpServer =
         | "hermes_list_reminders" -> succeeded (McpTools.listReminders db clock toolArgs)
         | "hermes_update_reminder" -> succeeded (McpTools.updateReminder db clock toolArgs)
         | "hermes_list_documents" -> succeeded (McpTools.listDocumentsFeed db toolArgs)
+        | "hermes_list_ready_documents" -> attempted (McpRetrieval.readyDocuments db toolArgs)
         | "hermes_get_feed_stats" -> succeeded (McpTools.getFeedStats db toolArgs)
         | "hermes_get_document_content" ->
             succeeded (McpTools.getDocumentContent db fs archiveDir toolArgs)
