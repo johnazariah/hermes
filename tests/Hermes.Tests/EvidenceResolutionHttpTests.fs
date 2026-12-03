@@ -153,3 +153,137 @@ let ``EvidenceResolution_Resolve_MalformedArguments_ReturnsProtocolError`` (temp
         let! response = rawCall server "hermes_resolve_evidence" arguments
         Assert.Equal(-32602, response.GetProperty("error").GetProperty("code").GetInt32())
     })
+
+// ─── Freshness contract: what a successful resolve does and does not promise ───
+// A reply describes one instant inside the call. Nothing is held afterwards, so every case below
+// is "resolve at T1, something changes, resolve at T2", and the replies show which changes a
+// consumer can see at T2 and which it cannot.
+
+let private readyFeed server =
+    task {
+        let! reply = mcpCall server "hermes_list_ready_documents" (box {| since_sequence = 0L; limit = 10 |})
+        return [ for row in (payload reply).EnumerateArray() -> row.GetRawText() ]
+    }
+
+let private metadataOf (data: JsonElement) = data.GetProperty("effectiveMetadata").GetRawText()
+
+// seedComprehension completes the stages before it publishes, so the document is not in the feed yet.
+let private announce server id =
+    task {
+        do! executeSql server "DELETE FROM stage_completions WHERE document_id=@id AND stage_name='deep-comprehend'"
+                [ "@id", Database.boxVal id ]
+        do! PipelineV5.markCompleted server.Db id "deep-comprehend"
+    }
+
+let private sourcePath = "/archive/evidence/freshness.txt"
+
+let private sourceBytes = Text.Encoding.UTF8.GetBytes("immutable synthetic source " + sourcePath)
+
+[<Fact; Trait("Category", "Integration")>]
+let ``EvidenceResolution_Resolve_MetadataOnlyCorrection_StaysResolvedWithNewMetadataAndNoFeedSignal`` () =
+    withServer None (fun server -> task {
+        let! id = seedComprehension server sourcePath (payslip 5200)
+        do! announce server id
+        let! tuple = reference server id
+        let! feedBefore = readyFeed server
+        let! t1 = resolve server tuple
+        Assert.Equal("resolved", text "status" t1)
+        for field, value in [ "category", "tax_records"; "extracted_vendor", "Synthetic Employer Pty Ltd"; "extracted_amount", "5200.5" ] do
+            let! corrected = DocumentManagement.correctField server.Db id field value None
+            Assert.Equal(Ok (), corrected)
+        let! t2 = resolve server tuple
+        Assert.Equal("resolved", text "status" t2)
+        Assert.NotEqual<string>(metadataOf t1, metadataOf t2)
+        Assert.Equal("tax_records", t2.GetProperty("effectiveMetadata") |> text "category")
+        Assert.Equal(0L, integer "publicationGeneration" t2)
+        Assert.Equal(tuple.publication_sha256, text "publicationSha256" t2)
+        let! feedAfter = readyFeed server
+        Assert.Equal<string list>(feedBefore, feedAfter)
+        Assert.Equal(1, feedAfter.Length)
+        let! again = reference server id
+        Assert.Equal(tuple, again)
+    })
+
+[<Fact; Trait("Category", "Integration")>]
+let ``EvidenceResolution_Resolve_SourceUnavailable_HoldsOnlyWhileUnavailableAndLeaksNoPath`` () =
+    withServer None (fun server -> task {
+        let! id = seedComprehension server sourcePath (payslip 5200)
+        let! tuple = reference server id
+        let! t1 = resolve server tuple
+        Assert.Equal("resolved", text "status" t1)
+        server.Files.Fs.deleteFile sourcePath
+        let! gone = resolve server tuple
+        Assert.Equal("not_available", text "status" gone)
+        Assert.Equal("source_or_publication_unavailable", text "error" gone)
+        Assert.DoesNotContain("/archive", gone.GetRawText())
+        do! server.Files.Fs.writeAllBytes sourcePath sourceBytes
+        let! restored = resolve server tuple
+        Assert.Equal("resolved", text "status" restored)
+        Assert.Equal(metadataOf t1, metadataOf restored)
+    })
+
+[<Fact; Trait("Category", "Integration")>]
+let ``EvidenceResolution_Resolve_IdenticalContentRepublication_SupersedesOnGenerationAlone`` () =
+    withServer None (fun server -> task {
+        let! id = seedComprehension server sourcePath (payslip 5200)
+        let! old = reference server id
+        do! executeSql server "INSERT INTO document_generations(document_id,generation) VALUES (@id,1)"
+                [ "@id", Database.boxVal id ]
+        do! persistCanonical server id 1L (payslip 5200)
+        let! fresh = reference server id
+        Assert.Equal(1L, fresh.publication_generation)
+        Assert.Equal(old.publication_sha256, fresh.publication_sha256)
+        Assert.Equal(old.source_sha256, fresh.source_sha256)
+        let! stale = resolve server old
+        Assert.Equal("mismatch", text "status" stale)
+        Assert.Equal<string list>([ "publication_generation" ], [ for item in stale.GetProperty("mismatched").EnumerateArray() -> item.GetString() |> Option.ofObj |> Option.defaultValue "" ])
+        Assert.Equal(1L, stale.GetProperty("current") |> integer "publicationGeneration")
+        let! current = resolve server fresh
+        Assert.Equal("resolved", text "status" current)
+    })
+
+[<Fact; Trait("Category", "Integration")>]
+let ``EvidenceResolution_Resolve_WithdrawalThenReplacement_OldTupleNeverResolvesAgainAndFeedStaysSilent`` () =
+    withServer None (fun server -> task {
+        let! id = seedComprehension server sourcePath (payslip 5200)
+        do! announce server id
+        let! old = reference server id
+        let! before = readyFeed server
+        let! cursor = task {
+            let! reply = mcpCall server "hermes_list_ready_documents" (box {| since_sequence = 0L; limit = 10 |})
+            return (payload reply).EnumerateArray() |> Seq.map (integer "sequence") |> Seq.max
+        }
+        Assert.Equal(1, before.Length)
+        do! applyReflow server id "reembed"
+        let! carried = resolve server old
+        Assert.Equal("resolved", text "status" carried)
+        let! carriedFeed = readyFeed server
+        Assert.Equal<string list>(before, carriedFeed)
+        do! applyReflow server id "recomprehend"
+        let! withdrawn = resolve server old
+        Assert.Equal("not_available", text "status" withdrawn)
+        Assert.Equal("comprehension_outputs_not_current", text "error" withdrawn)
+        let! hidden = readyFeed server
+        Assert.Empty(hidden)
+        let! generation = server.Db.execScalar "SELECT generation FROM document_generations WHERE document_id=@id" [ "@id", Database.boxVal id ]
+        let republished = unbox<int64> generation
+        do! persistCanonical server id republished (payslip 5225)
+        do! executeSql server
+                """INSERT INTO comprehension(document_id,document_type,category,confidence)
+                   VALUES (@id,'payslip','payslips',0.99);
+                   DELETE FROM stage_completions WHERE document_id=@id AND stage_name IN ('triage','deep-comprehend');
+                   INSERT INTO stage_completions(document_id,stage_name) VALUES (@id,'triage'),(@id,'deep-comprehend');"""
+                [ "@id", Database.boxVal id ]
+        let! stale = resolve server old
+        Assert.Equal("mismatch", text "status" stale)
+        let! fresh = reference server id
+        Assert.Equal(republished, fresh.publication_generation)
+        Assert.True(fresh.publication_generation > old.publication_generation)
+        let! current = resolve server fresh
+        Assert.Equal("resolved", text "status" current)
+        let! later = mcpCall server "hermes_list_ready_documents" (box {| since_sequence = cursor; limit = 10 |})
+        let rows = (payload later).EnumerateArray() |> Seq.toList
+        Assert.Equal(republished, integer "publication_generation" (List.exactlyOne rows))
+        let! stillStale = resolve server old
+        Assert.Equal("mismatch", text "status" stillStale)
+    })

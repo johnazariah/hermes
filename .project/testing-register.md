@@ -5,7 +5,7 @@
 ## Comprehension readiness feed
 
 `ReadyDocumentsHttpTests` covers the Osprey handoff with 11 synthetic cases.
-`EvidenceResolutionHttpTests` covers the archive identity and evidence-resolution tools with 11 cases (5 facts and a 6-case invalid-argument theory).
+`EvidenceResolutionHttpTests` covers the archive identity and evidence-resolution tools with 15 cases (9 facts and a 6-case invalid-argument theory).
 `McpTests` also checks that the new tools are discoverable (24 tools) alongside the unchanged insertion feed.
 
 | Cases | Contract |
@@ -23,6 +23,10 @@
 | 1 differing members | Each of generation, source digest and publication digest, when wrong, is reported in `mismatched` next to the current reference. |
 | 1 superseded publication | After a new generation, the old reference is a `mismatch` and the new one resolves. |
 | 1 missing publication | A document without a publication reports a machine code, with no path text. |
+| 1 metadata-only correction | The same tuple still resolves after category, vendor and amount corrections, with changed `effectiveMetadata`; the ready feed is byte-identical and the tuple unchanged. |
+| 1 source unavailable | A deleted source gives `not_available` (`source_or_publication_unavailable`, no path); the same bytes restored resolve again, so a later `resolved` does not prove continuous availability. |
+| 1 identical-content republication | A higher generation with byte-identical publication supersedes the old tuple on `publication_generation` alone. |
+| 1 reembed, withdrawal, replacement | Reembed leaves the tuple and feed unchanged; recomprehend gives `not_available` (`comprehension_outputs_not_current`) and hides the row; the replacement appears after the saved cursor and the old tuple is `mismatch`, permanently. |
 | 6 malformed arguments | Missing archive id, document id 0, negative generation, 63-char source digest, non-hex publication digest, and a string generation are JSON-RPC `-32602`. |
 
 Reproduce the two-document trace on a clean Windows checkout:
