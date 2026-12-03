@@ -204,6 +204,114 @@ let ``EvidenceResolution_Resolve_MetadataOnlyCorrection_StaysResolvedWithNewMeta
         Assert.Equal(tuple, again)
     })
 
+// The same batch the fixture harness posts (tests/SyntheticFixtures/serve-ready-payslip.mjs "correct-metadata").
+let private harnessCorrection =
+    """{"corrections":[{"field":"extracted_vendor","value":"Example Pty Ltd"},{"field":"extracted_amount","value":"5200"},{"field":"extracted_date","value":"2025-09-15"}],"note":"Synthetic metadata correction (fixture only)"}"""
+
+let private correct (client: Net.Http.HttpClient) (id: int64) (body: string) =
+    task {
+        use content = new Net.Http.StringContent(body, Text.Encoding.UTF8, "application/json")
+        use! response = client.PostAsync($"/api/documents/{id}/correct", content)
+        let! reply = response.Content.ReadAsStringAsync()
+        return int response.StatusCode, reply
+    }
+
+let private metadataProperty name (data: JsonElement) = data.GetProperty("effectiveMetadata").GetProperty(name: string)
+
+[<Fact; Trait("Category", "Integration")>]
+let ``EvidenceResolution_Resolve_AuthenticatedHttpCorrection_ChangesEffectiveMetadataOnly`` () =
+    withServer None (fun server -> task {
+        let! id = seedComprehension server sourcePath (payslip 5200)
+        do! announce server id
+        let! tuple = reference server id
+        let! feedBefore = readyFeed server
+        let! t1 = resolve server tuple
+        Assert.NotEqual("Example Pty Ltd", (metadataProperty "vendor" t1).GetString())
+        Assert.NotEqual(5200.0, (metadataProperty "amount" t1).GetDouble())
+        use guest = newGuestClient server
+        let! refused, _ = correct guest id harnessCorrection
+        Assert.Equal(401, refused)
+        let! untouched = resolve server tuple
+        Assert.Equal(metadataOf t1, metadataOf untouched)
+        let! status, reply = correct server.Client id harnessCorrection
+        Assert.Equal(200, status)
+        Assert.Equal("""{"corrected":true}""", reply)
+        let! t2 = resolve server tuple
+        Assert.Equal("resolved", text "status" t2)
+        Assert.Equal("Example Pty Ltd", (metadataProperty "vendor" t2).GetString())
+        Assert.Equal("2025-09-15", (metadataProperty "date" t2).GetString())
+        Assert.Equal(JsonValueKind.Number, (metadataProperty "amount" t2).ValueKind)
+        Assert.Equal(5200.0, (metadataProperty "amount" t2).GetDouble())
+        Assert.Equal(text "category" (t1.GetProperty "effectiveMetadata"), text "category" (t2.GetProperty "effectiveMetadata"))
+        Assert.Equal(tuple.publication_sha256, text "publicationSha256" t2)
+        Assert.Equal(tuple.source_sha256, t2.GetProperty("sourceSha256").GetString())
+        Assert.Equal(tuple.publication_generation, integer "publicationGeneration" t2)
+        let! feedAfter = readyFeed server
+        Assert.Equal<string list>(feedBefore, feedAfter)
+        let! again = reference server id
+        Assert.Equal(tuple, again)
+    })
+
+[<Theory; Trait("Category", "Integration")>]
+[<InlineData("extracted_vendor", "vendor", "Example Pty Ltd", "\"Example Pty Ltd\"")>]
+[<InlineData("extracted_vendor", "vendor", "", "\"\"")>]
+[<InlineData("extracted_date", "date", "", "\"\"")>]
+[<InlineData("extracted_amount", "amount", "5200", "5200")>]
+[<InlineData("extracted_amount", "amount", "5200.50", "5200.5")>]
+[<InlineData("extracted_amount", "amount", "not-a-number", "null")>]
+[<InlineData("extracted_amount", "amount", "", "null")>]
+let ``EvidenceResolution_Resolve_HttpCorrectionValue_ReadsBackWithDocumentedNullSemantics`` (field: string, property: string, value: string, expected: string) =
+    withServer None (fun server -> task {
+        let! id = seedComprehension server sourcePath (payslip 5200)
+        let! tuple = reference server id
+        let body = JsonSerializer.Serialize({| corrections = [ {| field = field; value = value |} ] |})
+        let! status, _ = correct server.Client id body
+        Assert.Equal(200, status)
+        let! resolved = resolve server tuple
+        Assert.Equal("resolved", text "status" resolved)
+        Assert.Equal(expected, (metadataProperty property resolved).GetRawText())
+    })
+
+[<Theory; Trait("Category", "Integration")>]
+[<InlineData("""{"corrections":[{"field":"extracted_vendor","value":null}]}""", "value must be a string")>]
+[<InlineData("""{"corrections":[{"field":"extracted_amount","value":5200}]}""", "value must be a string")>]
+[<InlineData("""{"corrections":[{"field":"extracted_vendor"}]}""", "value is required")>]
+[<InlineData("""{"corrections":[{"field":"gross_pay","value":"1"}]}""", "Field 'gross_pay' is not correctable")>]
+[<InlineData("""{"corrections":[{"field":"extracted_vendor","value":"must-not-persist"},{"field":"extracted_amount","value":null}]}""", "value must be a string")>]
+let ``EvidenceResolution_Resolve_InvalidHttpCorrection_IsRejectedAndLeavesMetadataUnchanged`` (body: string, error: string) =
+    withServer None (fun server -> task {
+        let! id = seedComprehension server sourcePath (payslip 5200)
+        let! tuple = reference server id
+        let! before = resolve server tuple
+        let! status, reply = correct server.Client id body
+        Assert.Equal(400, status)
+        Assert.Equal(error, (json reply).GetProperty("error").GetString())
+        let! after = resolve server tuple
+        Assert.Equal("resolved", text "status" after)
+        Assert.Equal(metadataOf before, metadataOf after)
+    })
+
+[<Fact; Trait("Category", "Integration")>]
+let ``EvidenceResolution_Resolve_HttpCorrectionThenRepublication_KeepsCorrectedMetadataOnNewGeneration`` () =
+    withServer None (fun server -> task {
+        let! id = seedComprehension server sourcePath (payslip 5200)
+        let! old = reference server id
+        let! status, _ = correct server.Client id harnessCorrection
+        Assert.Equal(200, status)
+        do! executeSql server "INSERT INTO document_generations(document_id,generation) VALUES (@id,1)"
+                [ "@id", Database.boxVal id ]
+        do! persistCanonical server id 1L (payslip 5225)
+        let! fresh = reference server id
+        Assert.Equal(1L, fresh.publication_generation)
+        let! stale = resolve server old
+        Assert.Equal("mismatch", text "status" stale)
+        let! current = resolve server fresh
+        Assert.Equal("resolved", text "status" current)
+        Assert.Equal("Example Pty Ltd", (metadataProperty "vendor" current).GetString())
+        Assert.Equal(5200.0, (metadataProperty "amount" current).GetDouble())
+        Assert.Equal("2025-09-15", (metadataProperty "date" current).GetString())
+    })
+
 [<Fact; Trait("Category", "Integration")>]
 let ``EvidenceResolution_Resolve_SourceUnavailable_HoldsOnlyWhileUnavailableAndLeaksNoPath`` () =
     withServer None (fun server -> task {
