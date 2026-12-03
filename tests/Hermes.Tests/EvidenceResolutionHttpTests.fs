@@ -205,8 +205,15 @@ let ``EvidenceResolution_Resolve_MetadataOnlyCorrection_StaysResolvedWithNewMeta
     })
 
 // The same batch the fixture harness posts (tests/SyntheticFixtures/serve-ready-payslip.mjs "correct-metadata").
+// The amount is deliberately non-integer and differs from the payslip's gross_pay: it is a metadata observation only.
 let private harnessCorrection =
-    """{"corrections":[{"field":"extracted_vendor","value":"Example Pty Ltd"},{"field":"extracted_amount","value":"5200"},{"field":"extracted_date","value":"2025-09-15"}],"note":"Synthetic metadata correction (fixture only)"}"""
+    """{"corrections":[{"field":"extracted_vendor","value":"Example Pty Ltd"},{"field":"extracted_amount","value":"5200.50"},{"field":"extracted_date","value":"2025-09-15"}],"note":"Synthetic metadata correction (fixture only)"}"""
+
+let private grossPay server documentId =
+    task {
+        let! reply = mcpCall server "hermes_get_comprehension" (box {| document_id = documentId |})
+        return (payload reply).GetProperty("comprehension").GetProperty("fields").GetProperty("gross_pay").GetInt64()
+    }
 
 let private correct (client: Net.Http.HttpClient) (id: int64) (body: string) =
     task {
@@ -227,7 +234,7 @@ let ``EvidenceResolution_Resolve_AuthenticatedHttpCorrection_ChangesEffectiveMet
         let! feedBefore = readyFeed server
         let! t1 = resolve server tuple
         Assert.NotEqual("Example Pty Ltd", (metadataProperty "vendor" t1).GetString())
-        Assert.NotEqual(5200.0, (metadataProperty "amount" t1).GetDouble())
+        Assert.NotEqual(5200.5, (metadataProperty "amount" t1).GetDouble())
         use guest = newGuestClient server
         let! refused, _ = correct guest id harnessCorrection
         Assert.Equal(401, refused)
@@ -241,7 +248,9 @@ let ``EvidenceResolution_Resolve_AuthenticatedHttpCorrection_ChangesEffectiveMet
         Assert.Equal("Example Pty Ltd", (metadataProperty "vendor" t2).GetString())
         Assert.Equal("2025-09-15", (metadataProperty "date" t2).GetString())
         Assert.Equal(JsonValueKind.Number, (metadataProperty "amount" t2).ValueKind)
-        Assert.Equal(5200.0, (metadataProperty "amount" t2).GetDouble())
+        Assert.Equal(5200.5, (metadataProperty "amount" t2).GetDouble())
+        let! gross = grossPay server id
+        Assert.Equal(5200L, gross)
         Assert.Equal(text "category" (t1.GetProperty "effectiveMetadata"), text "category" (t2.GetProperty "effectiveMetadata"))
         Assert.Equal(tuple.publication_sha256, text "publicationSha256" t2)
         Assert.Equal(tuple.source_sha256, t2.GetProperty("sourceSha256").GetString())
@@ -308,7 +317,7 @@ let ``EvidenceResolution_Resolve_HttpCorrectionThenRepublication_KeepsCorrectedM
         let! current = resolve server fresh
         Assert.Equal("resolved", text "status" current)
         Assert.Equal("Example Pty Ltd", (metadataProperty "vendor" current).GetString())
-        Assert.Equal(5200.0, (metadataProperty "amount" current).GetDouble())
+        Assert.Equal(5200.5, (metadataProperty "amount" current).GetDouble())
         Assert.Equal("2025-09-15", (metadataProperty "date" current).GetString())
     })
 

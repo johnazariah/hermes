@@ -53,16 +53,18 @@ const republication = { name: documents[1].name, fields: correctedFields,
   canonical: documents[1].canonicalOf('Synthetic republication: fringe_benefits corrected', correctedFields) };
 // Metadata-only edit of the FY2026 payslip: three of the four correctable columns, one transaction, category untouched.
 // The API takes every value as a JSON string; the amount is stored in a REAL column and read back as a number.
+// The amount is deliberately non-integer and differs from the payslip's gross_pay (5200): it is a metadata observation,
+// not a financial fact, and a consumer must not treat it as one.
 const baselineMetadata = { category: 'payslips', date: null, amount: null, vendor: null };
 const metadataCorrection = {
   corrections: [
     { field: 'extracted_vendor', value: person.employer },
-    { field: 'extracted_amount', value: String(documents[1].fields.gross_pay) },
+    { field: 'extracted_amount', value: '5200.50' },
     { field: 'extracted_date', value: documents[1].fields.pay_date },
   ],
   note: 'Synthetic metadata correction (fixture only)',
 };
-const correctedMetadata = { category: 'payslips', date: documents[1].fields.pay_date, amount: documents[1].fields.gross_pay, vendor: person.employer };
+const correctedMetadata = { category: 'payslips', date: documents[1].fields.pay_date, amount: 5200.5, vendor: person.employer };
 let expectedMetadata = baselineMetadata;
 const australianFinancialYear = date => { const [year, month] = date.split('-').map(Number); return month >= 7 ? year + 1 : year; };
 
@@ -310,6 +312,9 @@ async function correctMetadata(url, live) {
   const documentAfter = await rpc(url, 'hermes_get_comprehension', { document_id: reference.document_id });
   assert.deepEqual({ ...documentAfter, effectiveMetadata: undefined }, { ...documentBefore, effectiveMetadata: undefined });
   assert.deepEqual(documentAfter.effectiveMetadata, correctedMetadata);
+  assert.equal(documentAfter.comprehension.fields.gross_pay, documents[1].fields.gross_pay, 'The raw publication gross_pay must not move');
+  assert(!Number.isInteger(documentAfter.effectiveMetadata.amount) && documentAfter.effectiveMetadata.amount !== documentAfter.comprehension.fields.gross_pay,
+    'The metadata amount is a non-integer observation, distinct from gross_pay');
   const feedAfter = await ready(url, 0, 100);
   assert.deepEqual(feedAfter, feedBefore, 'A metadata-only edit must not add or change a ready row');
   assert.deepEqual((await resolveNow(url, other)).effectiveMetadata, baselineMetadata, 'The other payslip must be untouched');
