@@ -204,7 +204,7 @@ All five arguments are required. `document_id` is ≥ 1, `publication_generation
 
 | `status` | `isError` | Meaning |
 |----------|-----------|---------|
-| `resolved` | no | All five members equal the **current** publication. |
+| `resolved` | no | All five members equal the **current** publication at the instant of the call. Nothing is held afterwards; see [Freshness and race contract](#freshness-and-race-contract). `effectiveMetadata` can differ from what the consumer stored. |
 | `mismatch` | yes | The archive and document are known but at least one member differs. `mismatched` lists the differing members from `publication_generation`, `source_sha256`, `publication_sha256`, in that order. `current` carries the current `archiveId`, `documentId`, `publicationGeneration`, `sourceSha256`, `publicationSha256`. |
 | `archive_mismatch` | yes | `archive_id` is not this archive. Returns only `archiveId`, the id of the archive that answered. |
 | `missing` | yes | No document has that ID (`error: "document_not_found"`). |
@@ -254,6 +254,59 @@ A `resolved` reply is:
 4. A consumer that already consumed the old sequence sees the new one after its cursor; one that resets to zero sees only the current row for that document.
 
 Hermes does not say **why** a publication changed and does not mark a correction as a withdrawal of an earlier fact. A document that is withdrawn and never republished stays absent from replay (see the handoff below).
+
+### Freshness and race contract
+
+This section says exactly what a successful `hermes_resolve_evidence` buys a consumer and for how long. It is written for S1 (Osprey's check-time freshness) and does not add a mechanism.
+
+**What `resolved` guarantees.** At one instant inside the call, under the per-document publication fence that `hermes_get_comprehension` uses, all of these held together:
+
+1. `archive_id` was this archive's id.
+2. The document had a current, verified publication, and its generation and both digests were the supplied ones.
+3. The source bytes on disk hashed to the stored source digest (re-read and re-hashed inside the call).
+4. Source, publication and effective metadata did not change between the start and the end of the read. If they did, the reply is `not_available` with `comprehension_changed_during_read`.
+
+**What it does not guarantee.** Anything after the reply. Hermes returns no token, lease, expiry or snapshot, keeps nothing per consumer, and the tool is read-only. The guarantee lasts for the duration of the call. The only honest label is **verified current as of the consumer's own `checkedAt`** (the reply carries no timestamp). "Fresh at last check" is not "current at ledger commit": anything the consumer does after the reply races republication, correction, withdrawal and source edits, and Hermes will not slow any of them down.
+
+**What a later `resolve` of the same tuple shows.** The tests in `EvidenceResolutionHttpTests` pin this table.
+
+| Change after the first check | Next `resolve` of the same tuple | Ready feed | Consequence for a consumer |
+|---|---|---|---|
+| Republication, any content, even byte-identical | `mismatch`; `mismatched` names `publication_generation`, plus `publication_sha256` if the text differs; `current` is the new tuple. **Permanent**: a publication is write-once per `(document, generation)` (primary key plus `ON CONFLICT DO NOTHING` in `Stages.fs`) and the only generation writers add one, so the old tuple cannot become current again. | New row, later sequence, greater generation | Superseded. Hold; a new approval is needed for the changed evidence. |
+| Metadata-only correction (category, vendor, amount, date by operator correction or reclassification) | **`resolved`**, same tuple, **different `effectiveMetadata`**. Not an error. No generation, digest or sequence changes. | Nothing | Invisible to the tuple. The consumer must compare the returned `effectiveMetadata` with the snapshot it stored; a difference is a change. |
+| Withdrawal pending re-comprehension | `not_available` / `comprehension_outputs_not_current` until a new publication lands, then `mismatch` for good | Row disappears from a replay from zero; **no event** on an advanced cursor | Unverifiable. Hold. Silence from the feed means nothing. |
+| Source file missing or altered | `not_available` / `source_or_publication_unavailable`, no path. **Recovers** to `resolved` if the same bytes return. | Nothing | Hold while unavailable. A later `resolved` does not prove the source was available in between. |
+| Fence conflict inside the call | `not_available` / `comprehension_changed_during_read` | Nothing | Transient: retry. It is not a verdict either way. |
+| Embedding-only reflow | `resolved`; tuple, digests and sequence unchanged | Unchanged | Nothing to do. |
+| Hermes down, slow, or an unexpected reply | Not a Hermes answer | Not applicable | Unverifiable. Hold; never treat a missing answer as current. |
+
+**The ready feed is not a change stream.** It lists current publications by sequence. Metadata corrections, withdrawals with no republication and source loss emit nothing. A consumer must not read "no new row" as "unchanged".
+
+**Re-resolving the same tuple later (a bracket).** If a consumer resolves tuple X before an action and resolves the same X after it, both `resolved` with identical `effectiveMetadata`, then X was the current *publication* for every instant between the two calls, because republication is strictly monotonic. That is a **detection** result, not prevention: a mismatch after the action tells the consumer the action ran against stale evidence, it does not stop the action. The bracket does not see transient source unavailability, and it does not see a metadata change that was reverted. It must not be described as atomic, as closing the race, or as a lease. A failed second check is "bracket incomplete", not "fine". Restoring an older `db.sqlite` backup is outside this guarantee: it can reuse generations (see open question 7).
+
+**What a consumer must record and hold to stay honest.**
+
+1. At every check, record the tuple, the method, its own `checkedAt`, the outcome (`status` plus any `error` code or `mismatched` list) and the returned `effectiveMetadata`. Label the result "verified current as of `checkedAt`", never "current".
+2. On every `resolved`, compare `effectiveMetadata` with the stored snapshot (hash of canonical JSON). Different means changed: hold as needs-attention, do not proceed as current.
+3. Treat every outcome other than `resolved` with unchanged metadata as a hold. Only `comprehension_changed_during_read` may be retried; no other code is a verdict in either direction.
+4. Never infer "unchanged" from ready-feed silence.
+5. A ledger journal is correct for the tuple it records. Keep the tuple and `checkedAt` with the journal; do not present the effect as reflecting the latest document.
+6. Re-resolve before export and on recovery, and show the unresolved state until the owner decides.
+
+**Verdict for S1.** On the requirements as read from Osprey's WS3.4 (refresh before approval, posting and final export; hold on change), WS3.8 (until Hermes supplies change observability, refresh plus a visible unresolved status, no inference from silence) and WS2 (no distributed-transaction claims), check-time freshness plus frozen evidence plus a documented race is a truthful S1 position. No S1 MUST on that reading needs a lease. It becomes untruthful if the consumer drops the metadata comparison (item 2), calls a check "current", or treats the second resolve as having closed the race. Whether the owner accepts the residual race for S1 is a decision for the owner, not for this document.
+
+#### Stronger mechanisms (not implemented)
+
+Listed smallest first, for the owner to choose from if "detect, hold and reconcile" is not enough. None is built.
+
+| # | Option | Hermes change | Read-only contract | Crash, restart, expiry | Gap that remains |
+|---|---|---|---|---|---|
+| 0 | Documented race, labels, metadata comparison and a post-commit re-resolve (S1 position) | None | Unchanged | No Hermes state. A crash between ledger commit and the second check is the consumer's existing outcome-unknown path. | The stale commit is detected after it happened, then held and reconciled. |
+| 1 | Per-document `evidenceVersion` returned by `hermes_resolve_evidence` and `hermes_get_comprehension`, bumped by every writer of publication, withdrawal and effective metadata | A counter row and one bump in each writer | Replies grow one field; the tools stay read-only | Stored in the archive database, so it survives restart; never expires. A backup restore can rewind it. | Still detection only. It turns "metadata changed" into one integer comparison. Source unavailability is still only seen on read. |
+| 2 | Change journal: append-only `change_sequence` ledger with `republished`, `metadata_changed`, `withdrawn` events and a new read-only `hermes_list_document_changes(since_sequence)` (H3 observability for S2) | A ledger table, writers append, one tool | One new read-only tool | Persisted; consumers keep their own cursors; no expiry. Source loss is a state Hermes only sees on read, so it needs a scanner to become an event. | A complete change stream, but still after the fact. |
+| 3 | Lease or claim: `hermes_claim_evidence(tuple, ttl)` and a release. Hermes defers republication, correction or withdrawal of that document, or publishes and marks the claim broken | Stateful claim table, writers consult it | **Breaks it.** A write tool and consumer-owned state in Hermes, against section 6's "Hermes is stateless w.r.t. consumers" | A TTL longer than the consumer's posting lease plus ledger timeout is required (Osprey assumes 60 s plus 30 s). A crashed holder blocks the document until expiry. Persisted claims survive restart; unpersisted ones are lost and consumers must be told to re-check. | A lease alone does not make the ledger commit atomic. It could expire between check and commit, and a user can still edit or delete the source file. Closing the race needs a fencing token the ledger enforces, which is a distributed transaction and outside Osprey's WS2. |
+
+Recommendation: ship option 0 for S1 and fix the consumer gap in item 2 above. Treat option 1 or 2 as the H3 choice for S2. Do not build option 3 unless the owner decides the ledger will enforce a fencing token.
 
 ### Payslip field contract
 
@@ -350,7 +403,7 @@ An unavailable source, digest failure or transport error stays explicitly unreso
 
 Reads and replays are at least once. Persist a per-archive idempotency key such as `(document_id, publicationGeneration, publicationSha256)`. Resetting the ready cursor replays **current** candidates, not withdrawn historical publications. The handoff neither certifies model accuracy nor computes a tax return.
 
-**Evidence references.** Scope the readiness cursor by the archive id from `hermes_get_archive_identity`, read **before** the first poll. Store, with every imported fact, the reference `(archive_id, document_id, publication_generation, source_sha256, publication_sha256)`. Never store a file path as identity: `savedPath` and `sourcePath` are locations that may move; the tuple is the identity. To re-check a stored reference, call `hermes_resolve_evidence`: `resolved` means the evidence is still the current publication; `mismatch` means it was superseded or tampered with (re-read `hermes_get_comprehension` and compare `current`); `archive_mismatch` means the consumer is talking to a different archive.
+**Evidence references.** Scope the readiness cursor by the archive id from `hermes_get_archive_identity`, read **before** the first poll. Store, with every imported fact, the reference `(archive_id, document_id, publication_generation, source_sha256, publication_sha256)`. Never store a file path as identity: `savedPath` and `sourcePath` are locations that may move; the tuple is the identity. To re-check a stored reference, call `hermes_resolve_evidence`: `resolved` means the evidence was the current publication **at the moment of that call and not afterwards** (see [Freshness and race contract](#freshness-and-race-contract)); a `resolved` reply can still carry changed `effectiveMetadata`, which the consumer compares with its stored snapshot. `mismatch` means it was superseded or tampered with (re-read `hermes_get_comprehension` and compare `current`); `archive_mismatch` means the consumer is talking to a different archive.
 
 ### Person mapping contract
 
@@ -395,4 +448,5 @@ The separate joint fixture is the one for transport checks. Only the consumer ma
 | 4 | Should document deletions be tracked (tombstone records)? | Not for v1 — documents are never deleted |
 | 5 | Should we offer a `hermes_register_consumer` tool for discoverability? | No — consumers are anonymous. Hermes doesn't need to know. |
 | 6 | Should a superseded evidence reference resolve to its historical publication? | Not yet. Only the current publication resolves (a stale tuple is a `mismatch` carrying the current tuple). Historical resolution needs retained superseded publications and an audit model; decide if corrections must be reproducible from the old reference alone. |
-| 7 | Should Hermes detect an archive id duplicated by copying `db.sqlite` into a second live archive? | Not yet. The id is generated once and survives restore; clone detection needs a separate design. |
+| 7 | Should Hermes detect an archive id duplicated by copying `db.sqlite` into a second live archive? | Not yet. The id is generated once and survives restore; clone detection needs a separate design. A restore from an older backup can also reuse generations, which weakens the re-resolve guarantee; decide together with clone detection. |
+| 8 | Does the owner accept check-time freshness plus frozen evidence with a documented race for S1, or require change observability first? | **Owner decision, unresolved.** Recommendation: accept for S1 with the consumer obligations in the freshness contract. For S2 choose between an `evidenceVersion` (option 1) and a change journal (option 2). A lease (option 3) is not recommended. |

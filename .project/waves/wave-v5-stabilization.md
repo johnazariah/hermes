@@ -100,6 +100,14 @@ or live document was opened. Results record behavior and counts, not content.
 
 ## Log
 
+### 2026-12-03 - What a resolved evidence reply promises, for the S1 race question
+
+- **Changed:** Four synthetic tests pin what `hermes_resolve_evidence` guarantees and for how long. Design 13 gains a "Freshness and race contract": a resolved reply is true only inside the call, with no token, lease or expiry; options 0-3 for anything stronger are written down, none built. A handover note lists the Osprey follow-up.
+- **Evidence:** A metadata-only correction leaves the same tuple `resolved` with different `effectiveMetadata` and no feed row. Byte-identical republication still supersedes on generation alone. Withdrawal makes the tuple unavailable, then a mismatch once replaced, and never resolves again. A deleted source holds only while it is gone and leaks no path.
+- **Validation:** Evidence-resolution suite 15 passed, 0 failed. Related suites (evidence, ready feed, MCP, read race, provenance, reembed) 144 passed, 0 failed. No Hermes source changed. Synthetic data only.
+- **Blockers:** Owner has not decided whether S1 accepts the documented race or needs change observability first (design 13, open question 8). Nothing built.
+- **Next:** Osprey compares returned `effectiveMetadata` with its staged snapshot, labels checks "verified current as of", and records each check; S2 chooses between a per-document version and a change journal.
+
 ### 2026-12-03 - Synthetic producer complete for Osprey slice S1
 
 - **Changed:** Added a stable archive identity and two read-only MCP tools, one returning the archive id and one resolving an (archive, document, generation, source digest, publication digest) reference to document metadata with no file path. Payslip comprehension now carries `allowances` and `fringe_benefits` beside `super_guarantee`. The fixture serves FY2025 and FY2026 payslips, can republish one as a new generation, and `--verify` proves the whole contract. Design 13 states the digest, generation and person-mapping contracts and lists the resolution options.
