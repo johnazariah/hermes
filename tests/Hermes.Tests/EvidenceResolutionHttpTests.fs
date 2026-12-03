@@ -47,6 +47,15 @@ let private resolve server (arguments: obj | null) =
 let private flip (digest: string) =
     (if digest[0] = '0' then "1" else "0") + digest.Substring 1
 
+let private expectMismatch server (field: string) (arguments: obj | null) (currentPublication: string) =
+    task {
+        let! data = resolve server arguments
+        Assert.Equal("mismatch", text "status" data)
+        let mismatched = [ for item in data.GetProperty("mismatched").EnumerateArray() -> item.GetString() |> Option.ofObj |> Option.defaultValue "" ]
+        Assert.Equal<string list>([ field ], mismatched)
+        Assert.Equal(currentPublication, data.GetProperty("current") |> text "publicationSha256")
+    }
+
 [<Fact; Trait("Category", "Integration")>]
 let ``EvidenceResolution_ArchiveIdentity_StableAcrossCallsAndSchemaInitAndDistinctPerArchive`` () =
     withServer None (fun first -> task {
@@ -92,15 +101,10 @@ let ``EvidenceResolution_Resolve_EachDifferingMember_ReportsMismatchWithCurrentR
     withServer None (fun server -> task {
         let! id = seedComprehension server "/archive/evidence/payslip.txt" (payslip 5200)
         let! tuple = reference server id
-        let cases =
-            [ "publication_generation", box {| tuple with publication_generation = 7L |}
-              "source_sha256", box {| tuple with source_sha256 = flip tuple.source_sha256 |}
-              "publication_sha256", box {| tuple with publication_sha256 = flip tuple.publication_sha256 |} ]
-        for field, arguments in cases do
-            let! data = resolve server arguments
-            Assert.Equal("mismatch", text "status" data)
-            Assert.Equal<string list>([ field ], [ for item in data.GetProperty("mismatched").EnumerateArray() -> item.GetString() |> Option.ofObj |> Option.defaultValue "" ])
-            Assert.Equal(tuple.publication_sha256, data.GetProperty("current") |> text "publicationSha256")
+        let current = tuple.publication_sha256
+        do! expectMismatch server "publication_generation" (box {| tuple with publication_generation = 7L |}) current
+        do! expectMismatch server "source_sha256" (box {| tuple with source_sha256 = flip tuple.source_sha256 |}) current
+        do! expectMismatch server "publication_sha256" (box {| tuple with publication_sha256 = flip tuple.publication_sha256 |}) current
         let! foreign = resolve server {| tuple with archive_id = Guid.NewGuid().ToString("D") |}
         Assert.Equal("archive_mismatch", text "status" foreign)
         Assert.Equal(tuple.archive_id, text "archiveId" foreign)
@@ -179,6 +183,12 @@ let private sourcePath = "/archive/evidence/freshness.txt"
 
 let private sourceBytes = Text.Encoding.UTF8.GetBytes("immutable synthetic source " + sourcePath)
 
+let private applyCorrection (server: Server) id (field: string) (value: string) =
+    task {
+        let! corrected = DocumentManagement.correctField server.Db id field value None
+        Assert.Equal(Ok (), corrected)
+    }
+
 [<Fact; Trait("Category", "Integration")>]
 let ``EvidenceResolution_Resolve_MetadataOnlyCorrection_StaysResolvedWithNewMetadataAndNoFeedSignal`` () =
     withServer None (fun server -> task {
@@ -188,9 +198,9 @@ let ``EvidenceResolution_Resolve_MetadataOnlyCorrection_StaysResolvedWithNewMeta
         let! feedBefore = readyFeed server
         let! t1 = resolve server tuple
         Assert.Equal("resolved", text "status" t1)
-        for field, value in [ "category", "tax_records"; "extracted_vendor", "Synthetic Employer Pty Ltd"; "extracted_amount", "5200.5" ] do
-            let! corrected = DocumentManagement.correctField server.Db id field value None
-            Assert.Equal(Ok (), corrected)
+        do! applyCorrection server id "category" "tax_records"
+        do! applyCorrection server id "extracted_vendor" "Synthetic Employer Pty Ltd"
+        do! applyCorrection server id "extracted_amount" "5200.5"
         let! t2 = resolve server tuple
         Assert.Equal("resolved", text "status" t2)
         Assert.NotEqual<string>(metadataOf t1, metadataOf t2)
