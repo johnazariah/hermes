@@ -16,9 +16,12 @@ Branch `johnazariah-hermes-h1-producer-fixture-harness`, based on
 | `dff6b7e` | feat: add archive identity and evidence resolution MCP tools |
 | `b555188` | feat: extend synthetic payslip fixture with two payslips, republication and verify |
 | `2572912` | docs: document evidence resolution, digest/generation semantics and the S1 fixture |
+| `927935c` | feat: add correct-metadata driver to the synthetic producer harness (follow-up) |
+| `92c4165` | test: pin metadata-correction semantics through the real HTTP route (follow-up) |
 
-The report and journal commits follow this one on the same branch (see
-`git log 65db335..HEAD`).
+The report and journal commits follow on the same branch (see
+`git log 65db335..HEAD`). The final commit of the follow-up (docs) is the one to
+pin; its full SHA is in the handoff message.
 
 ## Startup, verify, teardown (one command each)
 
@@ -33,9 +36,11 @@ node tests\SyntheticFixtures\serve-ready-payslip.mjs --serve [--build]  # long-l
 
 - `--build` runs `npm ci` and `npm run build` only when the web bundle is
   missing, and always runs `dotnet build ... Hermes.Service.fsproj -c Release`.
-- `--serve` prints the endpoint, archive id and both references. A stdin line
-  `republish` publishes document 2 as a new generation once (a second line is
-  ignored). stdin EOF waits for an in-flight republish, then stops. It also
+- `--serve` prints the endpoint, archive id and both references. Two stdin
+  commands exist, each applied once and serialised with the other (a repeat is
+  ignored): `republish` publishes document 2 as a new generation, and
+  `correct-metadata` edits document 2's metadata only (see the follow-up
+  section below). stdin EOF waits for an in-flight command, then stops. It also
   stops on Ctrl+C or after 10 minutes.
 - Teardown: stdin EOF to `Hermes.Service --control-stdin` is a graceful
   shutdown. The harness then removes the temp root and proves the port is closed.
@@ -177,6 +182,105 @@ Hermes emits only document-derived names (`Fixture Employee A`). Mapping a name
 to a person belongs to Osprey (for the fixture, `Fixture Employee A` ->
 `fixture-person-a`). Hermes implements no mapping, and the harness no longer
 prints a `fixtureOnlyPersonMap`.
+
+## Metadata-correction driver (follow-up)
+
+Closes the gap where Osprey could only test a metadata-only edit with a stub
+resolver. The harness now performs the edit with the **real** operation, so the
+change Osprey sees in `effectiveMetadata` is Hermes's own reply.
+
+```text
+"correct-metadata" + Enter  (on stdin of: node tests\SyntheticFixtures\serve-ready-payslip.mjs --serve)
+```
+
+It is a driver for the existing `POST /api/documents/{id}/correct`
+(`DocumentManagement.correctField`), not a correction workflow. The edit is
+fixed and deterministic: document 2 (FY2026), `extracted_vendor` =
+`Example Pty Ltd`, `extracted_amount` = `5200`, `extracted_date` = `2025-09-15`,
+one transaction, category untouched.
+
+**Auth: real, nothing bypassed.** `correct` requires `Capability.Mutate`. The
+harness gets one the supported way, inside its own throwaway config dir and
+port: anonymous `GET /api/access` for the instance id; `POST
+/api/access/pairings` (loopback `Origin`, `requestedCapabilities:["mutate"]`);
+owner approval by the shipped CLI `dotnet Hermes.Service.dll pair-ui <code>
+--config-dir <throwaway>\config --port <port>` over the owner named pipe
+(current user only), with its `YES` prompt answered by the harness; then `POST
+.../exchange` with the PKCE verifier for a short-lived Bearer. The Bearer is
+used once, then revoked (`DELETE /api/access/session` 204; the revoked token is
+401). The harness never prints the verifier or the token. MCP stays read-only
+and no anonymous or test-only mutation route was added. The pipe is per Windows
+user, so the harness and the Service must run as the same user, which they do.
+
+**Event printed by `--serve`** (key order as serialised; `feed` is
+`[sequence, documentId, publicationGeneration]` tuples):
+
+```json
+{"event":"metadata-corrected","documentId":2,
+ "request":{"corrections":[{"field":"extracted_vendor","value":"Example Pty Ltd"},{"field":"extracted_amount","value":"5200"},{"field":"extracted_date","value":"2025-09-15"}],"note":"Synthetic metadata correction (fixture only)"},
+ "reply":{"corrected":true},
+ "reference":{"archive_id":"<uuid>","document_id":2,"publication_generation":0,"source_sha256":"6d8a676d1108754e46583d44f02aa0dda18defecd2c02dbd385ca0c29c4efe56","publication_sha256":"f3b43d0f5028fec257859ba63dcdfe77abab25485cfe1630e77a1143a2ea7836"},
+ "before":{"amount":null,"category":"payslips","date":null,"vendor":null},
+ "after":{"amount":5200,"category":"payslips","date":"2025-09-15","vendor":"Example Pty Ltd"},
+ "feed":[[1,1,0],[2,2,0]]}
+```
+
+`reference` is the tuple the correction left **unchanged**. If `republish` ran
+first it is the generation-1 reference, and `feed` is `[[1,1,0],[3,2,1]]`.
+
+**Before and after (from `--verify`, synthetic).**
+
+| Observation | Before | After |
+| --- | --- | --- |
+| `effectiveMetadata` | `{amount:null, category:"payslips", date:null, vendor:null}` | `{amount:5200, category:"payslips", date:"2025-09-15", vendor:"Example Pty Ltd"}` |
+| archive id, document id | unchanged | unchanged |
+| `publicationGeneration` | 0 | 0 |
+| `sourceSha256` | `6d8a676d…efe56` | same |
+| `publicationSha256` | `f3b43d0f…a7836` | same |
+| ready feed | `[[1,1,0],[2,2,0]]` | same: **no new ready row** |
+| rest of the `resolved` and `hermes_get_comprehension` replies | | identical apart from `effectiveMetadata` |
+| document 1 `effectiveMetadata` | baseline | baseline |
+| anonymous `POST /correct` | 401, nothing changed | |
+| revoked token | | 401 |
+
+The correction also survives a later republication (the generation-1 reference
+resolves with the corrected metadata, so Osprey does not see it revert) and a
+Service restart on the same archive. Both are asserted by `--verify`.
+
+**Reply shape and value semantics (Osprey should not infer these from a stub).**
+
+- Request `value` is always a JSON **string**. `null`, a number or an absent
+  `value` is `400` (`value must be a string` / `value is required`); a field
+  outside `category`, `extracted_amount`, `extracted_vendor`, `extracted_date`
+  is `400` (`Field 'x' is not correctable`); one bad item rejects the whole
+  batch with nothing applied. Success is `200 {"corrected":true}`. An unknown
+  document is `404`.
+- Result keys are always `category`, `date`, `amount`, `vendor`; none is ever
+  absent. `null` means the row has no value (never extracted). `""` is a real
+  empty string, not null. A numeric string reads back as a JSON **number**
+  (`"5200"` is `5200`, `"5200.50"` is `5200.5`); a non-numeric or empty
+  amount reads back `null`. The API cannot write NULL, so a consumer cannot
+  distinguish "never extracted" from "non-numeric correction" for `amount`
+  from the reply alone.
+
+**Last validation of this follow-up** (synthetic, Windows x64, this worktree):
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `dotnet test tests\Hermes.Tests\Hermes.Tests.fsproj --filter "FullyQualifiedName~EvidenceResolutionHttpTests"` | 0 | 29 passed (15 before, 14 new), 0 failed |
+| `dotnet test tests\Hermes.Tests\Hermes.Tests.fsproj --filter "Platform!=Unix"` | 1 | 2170 passed, 1 failed, 0 skipped, 2171 total (3 m 21 s). The failure is the known `CanonicalUiStartupTests` load timeout |
+| `dotnet test ... --no-build --filter "FullyQualifiedName~CanonicalUiStartupTests"` | 0 | 3 passed, 0 failed |
+| `node tests\SyntheticFixtures\serve-ready-payslip.mjs --verify --build` | 0 | 9 steps passed, 102 s including builds, teardown clean |
+| `node tests\SyntheticFixtures\serve-ready-payslip.mjs --verify` | 0 | 9 steps passed, 13 s, teardown clean |
+| `--serve` with stdin `correct-metadata`, `correct-metadata`, EOF | 0 | `metadata-corrected`, then `correct-metadata-ignored`, clean teardown |
+| `--serve` with stdin `republish`, `correct-metadata`, EOF | 0 | `republished` (feed `[[1,1,0],[3,2,1]]`), then `metadata-corrected` on the generation-1 reference, publication digest still `56b369f3…940f6` |
+| `--serve` with stdin `correct-metadata`, `republish`, EOF | 0 | `metadata-corrected` then `republished`, same digests as `--verify` |
+| `--serve` with stdin `republish`, `republish`, EOF | 0 | `republished`, then `republish-ignored` |
+| `--serve` with stdin EOF only | 0 | clean teardown |
+
+Every run ended with `{"teardown":{"serviceExit":{"code":0,"signal":null},"tempRootRemoved":true,"portClosed":true}}`
+and left no temp root and no `Hermes.Service` or `pair-ui` process. No secret
+appears in any output or document.
 
 ## Findings for the consumer
 

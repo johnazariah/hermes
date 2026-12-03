@@ -180,6 +180,16 @@ Call with `{"document_id":1}`. On success the JSON payload includes `status: "av
 
 `effectiveMetadata.category`, `.date`, `.amount`, and `.vendor` reflect the current document row. Missing projections may be null; extracted date/vendor strings can also be empty. They do **not** replace keys in `comprehension.fields`: for example, an operator-corrected effective `.amount` does not replace `fields.gross_pay` or `fields.withheld_tax`. A metadata-only correction/reclassification neither increments publication generation nor emits another readiness entry. Refresh by ID to obtain new effective values; they are outside the publication digest. Do not substitute thread-sidecar JSON or a generated summary for source evidence.
 
+**`effectiveMetadata` value semantics.** The object always has exactly the four keys `category`, `date`, `amount`, `vendor` (a key is never absent) and is read from the document row on every call. `EvidenceResolutionHttpTests` pins each rule below.
+
+| Key | JSON type | Rule |
+|---|---|---|
+| `category` | string | Always a string. |
+| `date`, `vendor` | string or `null` | `null` means the row has no value (nothing extracted and nothing corrected). `""` is a real value, an operator-submitted empty string, and is **not** the same as `null`. |
+| `amount` | number or `null` | A correction submitted as a numeric string is stored as a number and read back as a JSON number (`"5200"` reads `5200`, `"5200.50"` reads `5200.5`). A non-numeric or empty string is stored as text and reads back `null`. |
+
+The correction API can never write SQL NULL (see the request rules under [Synthetic producer fixture](#synthetic-producer-fixture-s1)). After a correction, `null` for `date`/`vendor` therefore still means "never extracted", and `null` for `amount` means either never extracted or a non-numeric correction. A consumer that needs to tell those apart must keep the snapshot it took before.
+
 ### `hermes_get_archive_identity`
 
 Call with `{}`. Returns `{"status":"available","archiveId":"<UUID>"}` (lowercase hyphenated, 36 chars). The id is generated once, when the archive's SQLite schema is first initialised, and stored in a one-row `archive_identity` table. It is **not** derived from any path, host, account or content. Consequences:
@@ -273,7 +283,7 @@ This section says exactly what a successful `hermes_resolve_evidence` buys a con
 | Change after the first check | Next `resolve` of the same tuple | Ready feed | Consequence for a consumer |
 |---|---|---|---|
 | Republication, any content, even byte-identical | `mismatch`; `mismatched` names `publication_generation`, plus `publication_sha256` if the text differs; `current` is the new tuple. **Permanent, provided the archive was not restored or rebound**: a publication is write-once per `(document, generation)` (primary key plus `ON CONFLICT DO NOTHING` in `Stages.fs`) and the only generation writers add one, so the old tuple does not become current again. | New row, later sequence, greater generation | Superseded. Hold; a new approval is needed for the changed evidence. |
-| Metadata-only correction (category, vendor, amount, date by operator correction or reclassification) | **`resolved`**, same tuple, **different `effectiveMetadata`**. Not an error. No generation, digest or sequence changes. | Nothing | Invisible to the tuple. The consumer must compare the returned `effectiveMetadata` with the snapshot it stored; a difference is a change. |
+| Metadata-only correction (category, vendor, amount, date by operator correction or reclassification) | **`resolved`**, same tuple, **different `effectiveMetadata`**. Not an error. No generation, digest or sequence changes. The fixture's `correct-metadata` command produces exactly this with the real operation. | Nothing | Invisible to the tuple. The consumer must compare the returned `effectiveMetadata` with the snapshot it stored; a difference is a change. |
 | Withdrawal pending re-comprehension | `not_available` / `comprehension_outputs_not_current` until a new publication lands, then `mismatch` for good | Row disappears from a replay from zero; **no event** on an advanced cursor | Unverifiable. Hold. Silence from the feed means nothing. |
 | Source file missing or altered | `not_available` / `source_or_publication_unavailable`, no path. **Recovers** to `resolved` if the same bytes return. | Nothing | Hold while unavailable. A later `resolved` does not prove the source was available in between. |
 | Fence conflict inside the call | `not_available` / `comprehension_changed_during_read` | Nothing | Transient: retry. It is not a verdict either way. |
@@ -424,7 +434,48 @@ Hermes emits **document-derived strings only**: `fields.employee` and `fields.em
 | 1 | `synthetic-fy2025-payslip.txt` | 2025 | 2025-03-15 | 5000 | 1100 | 575 | 150 | 200 | 3900 |
 | 2 | `synthetic-fy2026-payslip.txt` | 2026 | 2025-09-15 | 5200 | 1150 | 598 | 160 | 210 | 4050 |
 
-Both carry `employee: "Fixture Employee A"`, `employer: "Example Pty Ltd"`, `currency: "AUD"`. The Australian financial year is derived by the consumer from `pay_date` (FY *N* runs 1 July *N*−1 to 30 June *N*); Hermes does not emit it. `--verify` additionally **republishes** document 2 as generation 1 with `fringe_benefits: 225` (a synthetic correction, not a model claim) and checks the feed, digests, old-tuple mismatch, restart and teardown. Expected feed before: `[(seq 1, doc 1, gen 0), (seq 2, doc 2, gen 0)]`. After republication, polling from sequence 2 returns `[(seq 3, doc 2, gen 1)]` and a replay from zero returns `[(seq 1, doc 1, gen 0), (seq 3, doc 2, gen 1)]`.
+Both carry `employee: "Fixture Employee A"`, `employer: "Example Pty Ltd"`, `currency: "AUD"`. The Australian financial year is derived by the consumer from `pay_date` (FY *N* runs 1 July *N*−1 to 30 June *N*); Hermes does not emit it. `--verify` runs, in order: the initial contract proofs, the **metadata correction** below, then a **republication** of document 2 as generation 1 with `fringe_benefits: 225` (a synthetic correction, not a model claim), then a restart and teardown. Expected feed before: `[(seq 1, doc 1, gen 0), (seq 2, doc 2, gen 0)]`. After republication, polling from sequence 2 returns `[(seq 3, doc 2, gen 1)]` and a replay from zero returns `[(seq 1, doc 1, gen 0), (seq 3, doc 2, gen 1)]`.
+
+#### Metadata-correction driver (`correct-metadata`)
+
+`--serve` reads two stdin commands, each applied once and serialised with the other: `republish` and `correct-metadata`. `correct-metadata` edits the FY2026 payslip's metadata through the **existing, production** operation `POST /api/documents/{id}/correct` (`DocumentManagement.correctField`), which requires `Capability.Mutate`. It is a fixture driver for that operation, not a correction workflow.
+
+**Authentication is the shipped one; nothing is bypassed.** The MCP surface stays read-only (`HERMES_MCP_MUTATIONS=false`; all four tools are `readOnlyHint`) and no anonymous or test-only mutation route exists. The harness obtains a `Mutate` credential by the supported local pairing flow, confined to its own throwaway config directory and port:
+
+1. `GET /api/access` (anonymous) gives the `instanceId`.
+2. `POST /api/access/pairings` with the loopback `Origin` and `requestedCapabilities: ["mutate"]` creates a pending pairing and returns a `userCode`.
+3. The owner approves it with the shipped owner CLI, `dotnet Hermes.Service.dll pair-ui <userCode> --config-dir <throwaway>\config --port <port>`, which confirms over the owner named pipe (current user only). The harness answers its `YES` prompt, which stands for the owner of this throwaway archive.
+4. `POST /api/access/pairings/{id}/exchange` with the PKCE verifier returns a short-lived Bearer. The harness never prints the verifier or the token.
+5. The correction is posted with that Bearer; the session is then revoked (`DELETE /api/access/session`, 204) and the revoked token is shown to get 401.
+
+The harness also shows that the same request **without** a credential gets 401 and changes nothing.
+
+**Request.** `{"corrections":[{"field":"…","value":"…"}, …], "note": "…"}`. `field` is one of `category`, `extracted_amount`, `extracted_vendor`, `extracted_date`. Every `value` is a JSON **string**. All corrections in one request are applied in one transaction, and each is also recorded in the `corrections` table.
+
+| Case | Reply |
+|---|---|
+| Valid batch | `200 {"corrected":true}` |
+| No credential, or a revoked one | `401` |
+| `value` JSON `null` or a number | `400 {"error":"value must be a string"}` |
+| `value` absent | `400 {"error":"value is required"}` |
+| `field` not correctable (for example `gross_pay`) | `400 {"error":"Field 'gross_pay' is not correctable"}` |
+| One invalid item in a batch | `400`; **nothing** from the batch is applied |
+| Unknown document | `404 {"error":"Document N not found"}` |
+
+So a field cannot be set to NULL through this API; the value semantics of the result are under [`hermes_get_comprehension`](#hermes_get_comprehension).
+
+**The fixed fixture batch** (FY2026 payslip, document 2; category is deliberately untouched): `extracted_vendor` = `Example Pty Ltd`, `extracted_amount` = `5200`, `extracted_date` = `2025-09-15`, note `Synthetic metadata correction (fixture only)`.
+
+| `effectiveMetadata` of document 2 | Before | After |
+|---|---|---|
+| `category` | `"payslips"` | `"payslips"` |
+| `date` | `null` | `"2025-09-15"` |
+| `amount` | `null` | `5200` (a JSON number) |
+| `vendor` | `null` | `"Example Pty Ltd"` |
+
+**Unchanged by the edit, and asserted by `--verify`:** the archive id; document id 2; `publicationGeneration` 0; `sourceSha256` `6d8a676d…efe56`; `publicationSha256` `f3b43d0f…a7836`; the whole `resolved` reply apart from `effectiveMetadata`; the `hermes_get_comprehension` payload apart from `effectiveMetadata`; and the ready feed, which stays `[(1,1,0),(2,2,0)]` with **no new row**. Document 1's metadata stays at the baseline. The correction survives a later republication (the new generation-1 reference resolves with the corrected metadata) and a Service restart. The two stdin commands can run in either order; after a republication the harness resolves the generation-1 reference.
+
+`EvidenceResolutionHttpTests` repeats the guarantees in-process through the same HTTP route, including the 400 and 401 cases and value semantics above. Its in-process seed starts from non-null generated metadata, so those tests assert a change from the baseline rather than from `null`.
 
 The `ReadyDocumentsHttpTests` and `EvidenceResolutionHttpTests` captures prove ordering, source provenance, identity and resolution in-process. The former's synthetic canonical fields use `withheld_tax`, currency `SYN`, and have no `employee` or `pay_date`. They **cannot** satisfy Osprey's salary mapper, which expects `tax_withheld`, an explicitly mapped employee, and a pay date; do not silently rename fields, supply a person, or assume a currency.
 

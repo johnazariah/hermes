@@ -100,6 +100,14 @@ or live document was opened. Results record behavior and counts, not content.
 
 ## Log
 
+### 2026-12-03 - Synthetic metadata-correction driver for the S1 integrity gap
+
+- **Changed:** `serve-ready-payslip.mjs --serve` accepts a second one-shot stdin command, `correct-metadata`, beside `republish`. It edits the FY2026 payslip's vendor, amount and date through the real `POST /api/documents/{id}/correct`, with a genuine Mutate credential: the harness pairs, the shipped owner CLI (`pair-ui`, owner named pipe) approves inside the throwaway config, and the session is revoked afterwards. Nothing in auth was weakened and MCP stays read-only. `--verify` runs it before republication. Design 13, the register and the H1 handover carry the exact request, reply and value semantics.
+- **Evidence:** `effectiveMetadata` went from `{payslips, null, null, null}` to `{payslips, "2025-09-15", 5200, "Example Pty Ltd"}` while the archive id, document id, generation 0, both digests and the feed `[[1,1,0],[2,2,0]]` stayed identical, with no new ready row. An anonymous POST and a revoked token were both 401. The correction persisted through republication and a restart.
+- **Validation:** Evidence-resolution suite 29 passed (14 new). Windows-filtered suite 2170 passed, 1 failed (the known `CanonicalUiStartupTests` load timeout, 3 of 3 pass alone), 2171 total. `--verify --build`, `--verify` and every `--serve` mode exited 0 with clean teardown. Synthetic data only.
+- **Blockers:** Owner decision on accepting the documented S1 race is still open (design 13, open question 8). No lease or S2 work started.
+- **Next:** Osprey pins the new commit and replaces its stub resolver for metadata-only edits with `correct-metadata`.
+
 ### 2026-12-03 - What a resolved evidence reply promises, for the S1 race question
 
 - **Changed:** Four synthetic tests pin what `hermes_resolve_evidence` guarantees and for how long. Design 13 gains a "Freshness and race contract": a resolved reply is true only inside the call, with no token, lease or expiry; options 0-3 for anything stronger are written down, none built. A handover note lists the Osprey follow-up.
