@@ -25,7 +25,10 @@ refinement, docs) is Osprey's fixed pin and is unchanged. The later
 `CanonicalUiStartupTests` follow-up adds one test-only commit, `test: start the
 crashing service child without Windows Error Reporting`, plus a docs commit on
 top. Neither touches the producer, so the pin does not need to move. Their full
-SHAs are in the handoff message.
+SHAs are in the handoff message. The publication follow-up adds
+`0a4c565` (`test: move looped let! calls out of task blocks in the evidence
+tests`, test-only, fixes the Release build) and a docs commit on top; PR #35 is
+`johnazariah-hermes-h1-producer-fixture-harness` against the feed branch.
 
 ## Startup, verify, teardown (one command each)
 
@@ -401,6 +404,69 @@ unhandled exception, so a real Windows user with a bad bundle also gets a WER
 crash report instead of a plain exit. Printing the message and exiting non-zero
 from `main` would remove that, and would make the test fix unnecessary. That is
 a production behaviour change outside this bounded follow-up, so I left it.
+
+## Hosted CI and a Release-only build error (publication follow-up)
+
+**Hosted CI does not run on PR #35.** `.github/workflows/ci.yml` triggers on
+`pull_request` only for base `main`, and #35 targets the feed branch
+`johnazariah-tax-document-feed-readiness` so it shows only the H1 delta. #35
+therefore reports "no checks". PR #34 (base `main`) ran the full workflow at
+`65db335` and passed all five jobs. I did not edit `ci.yml` or retarget #35.
+To get real hosted results I pushed a scratch branch `ci-probe-h1-d7957ac` and
+opened draft PR #36 into `main` with no extra changes: the same commits as #35,
+merged with `main`. #36 was closed with its branch deleted after the results
+below, and is not part of this work.
+
+**First hosted run: failed, caused by this work.** Run 47052075527 at
+`d7957ac`: `build-and-test` failed the `Build` step on both Windows and macOS.
+Both jobs reported the same two errors in `EvidenceResolutionHttpTests.fs`:
+
+```text
+error FS3511: This state machine is not statically compilable. A resumable code
+invocation at '(99,8--99,11)' could not be reduced.
+error FS3511: ... at '(191,8--191,11)' ...
+```
+
+Both sites were a `for ... in ... do` loop with a `let!` inside a `task { }`
+block: the three-case mismatch loop and the three-field correction loop. The CI
+build uses `-c Release`, which runs the state-machine compiler and treats
+FS3511 as an error. Debug builds skip it, and every earlier local build and test
+run used the default Debug configuration, so I missed it. `build-tray`,
+`build-shell-windows` and `build-shell-macos` passed in that run.
+
+**Reproduced, then fixed in the test only.** `dotnet build
+tests\Hermes.Tests\Hermes.Tests.fsproj -c Release` reproduced the same two
+errors locally (exit 1, 5 m 42 s). Replacing the tuple pattern with a single
+loop variable did not help (same errors), so the cause was the loop with `let!`
+itself, not the pattern. Commit `0a4c565` removes both loops. The mismatch
+body is now `expectMismatch` and the correction body is `applyCorrection`; each
+is called once per case, in the same order. No case, value or assertion changed
+and production code is untouched.
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `dotnet build tests\Hermes.Tests\Hermes.Tests.fsproj -c Release -v q` (before) | 1 | 2 errors FS3511 |
+| same (after) | 0 | 0 warnings, 0 errors, 2 m 48 s |
+| `dotnet test ... --no-build -c Release --filter "FullyQualifiedName~EvidenceResolutionHttpTests"` | 0 | 29 passed of 29 |
+| mutation: expected mismatch field changed, and `Ok ()` check inverted | 1 | exactly the 2 using tests failed; 27 passed |
+| same mutation reverted, then `dotnet test ... --no-build -c Release -v q --filter "Platform!=Unix"` | 0 | 2171 passed of 2171, 2 m 23 s |
+
+**Second hosted run: passed.** Run 47056690806 at `0a4c565` (probe PR #36):
+
+| Job | Result |
+| --- | --- |
+| `build-and-test (windows-latest)` | passed; 2171 of 2171 tests; line coverage 85.8% (gate 75%), branch 54.5%; Playwright 61 passed; `CanonicalUiStartupTests` mixed-module cases passed |
+| `build-and-test (macos-latest)` | passed; 2175 of 2175 tests (all cases); Playwright 61 passed |
+| `build-tray` | passed; 254 Tray tests |
+| `build-shell-windows`, `build-shell-macos` | passed |
+| `publish` | skipped (runs only on pushes to `main`) |
+
+**What this proves and does not.** It proves the H1 delta builds in Release and
+passes the full hosted workflow, merged with `main` at the time of the run. It
+does not run on #35's own head: the later docs commit on #35 changes no code.
+When #34 merges and #35 is retargeted to `main`, the workflow will run on #35
+directly. Osprey's pin `4e979e1` is still an ancestor of the head; nothing in
+production code changed after it.
 
 ## Findings for the consumer
 

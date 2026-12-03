@@ -501,6 +501,17 @@ class. Windows-filtered suite after the change: 2171 passed of 2171, three runs;
 the cases take 1.3-3.0 s under load. Details are in
 `.project/handover/2026-12-03-h1-producer-fixture.md`.
 
+**Follow-up (2026-12-03): Release-only build error in `EvidenceResolutionHttpTests`.**
+Hosted CI builds with `-c Release`, where a `for` loop containing `let!` inside
+`task { }` fails with FS3511; Debug builds do not check it. Two cases
+(`...EachDifferingMember...` and `...MetadataOnlyCorrection...`) had such loops.
+Each loop body is now a helper task (`expectMismatch`, `applyCorrection`) called
+once per case. The case count stays 29 and the assertions are unchanged; a
+temporary mutation of both helpers failed exactly the two tests that use them.
+Run the Release build as well as the Debug tests before pushing. Release full
+suite with the CI filter: 2171 passed of 2171; hosted Windows 2171 of 2171,
+macOS 2175 of 2175.
+
 ## Integrated typed retrieval and MCP policy — PR #26
 
 The issue #6 feature adds shared keyword/semantic/hybrid HTTP and MCP

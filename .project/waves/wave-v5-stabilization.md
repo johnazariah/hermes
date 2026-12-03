@@ -100,6 +100,14 @@ or live document was opened. Results record behavior and counts, not content.
 
 ## Log
 
+### 2026-12-03 - H1 branch published as PR #35; hosted CI found and fixed a Release-only build error
+
+- **Changed:** Pushed `johnazariah-hermes-h1-producer-fixture-harness` (plain push, no force) and opened PR #35 against the feed branch `johnazariah-tax-document-feed-readiness`, so the diff is only the H1 delta. #34 is untouched, nothing is merged. Commit `0a4c565` removes two `for ... do let!` loops from `task { }` blocks in `EvidenceResolutionHttpTests.fs`. Each body is now a helper task called once per case; no case, value or assertion changed and no production code changed. The handover has a new section with the details.
+- **Evidence:** `ci.yml` runs only on pull requests into `main`, so #35 itself gets no hosted checks. A scratch draft PR #36 at the same commit ran the workflow. The first run (at `d7957ac`) failed the Release `Build` step on Windows and macOS with FS3511 in the test file this work added; Debug builds do not check that, so my local runs had missed it. After the fix the same workflow passed all five jobs: Windows 2171 of 2171, macOS 2175 of 2175, Playwright 61 each, Tray 254, line coverage 85.8%. A mutation of both helpers failed exactly the two tests that use them. The pin `4e979e1` is an ancestor and readable from GitHub.
+- **Validation:** `dotnet build tests\Hermes.Tests\Hermes.Tests.fsproj -c Release -v q` exit 0, 0 warnings, 0 errors. `dotnet test ... --no-build -c Release --filter "Platform!=Unix"` exit 0, 2171 of 2171.
+- **Blockers:** None. Owner decision on the documented S1 race (design 13, open question 8) is still open, as is whether the Service should exit cleanly on a failed canonical-UI preflight.
+- **Next:** Review #35; merge order is #34, then #35 retargeted to `main`.
+
 ### 2026-12-03 - CanonicalUiStartupTests timeout diagnosed and fixed in the test
 
 - **Changed:** `CanonicalUiStartupTests.fs` starts the deliberately crashing service child with `SEM_NOGPFAULTERRORBOX` set only around `Process.Start` (restored in `finally`, under a lock; other platforms unchanged). The 20 s timeout, parallelism, assertions, service and producer are untouched. The H1 handover has a new section with the mechanism, baseline and results. Osprey's pin `4e979e1` is unchanged.
