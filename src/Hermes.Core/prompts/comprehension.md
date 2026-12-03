@@ -38,7 +38,8 @@ invoice, medical, legal, vehicle, superannuation, letter, notification, report, 
 
 ## Fields to extract by type
 
-For payslip: employer, employee, period_start, period_end, pay_date, gross_pay, tax_withheld, super_guarantee, net_pay
+For payslip: employer, employee, period_start, period_end, pay_date, gross_pay, tax_withheld, super_guarantee, allowances, fringe_benefits, net_pay
+For payslip, allowances is the total of allowances printed on the payslip and already included in gross_pay; fringe_benefits is the printed (reportable) fringe benefits amount. Both are optional numbers: omit them when not printed (do not guess and do not write 0).
 For agent-statement: property_address, manager, manager_abn, period, gross_rent, total_expenses, net_to_owner, expenses (array of {category, description, amount, gst})
 For bank-statement: institution, account_number, bsb, period_start, period_end, opening_balance, closing_balance
 For mortgage-statement: lender, account_number, property_address, period_start, period_end, interest_charged, principal_repaid, balance

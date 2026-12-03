@@ -70,6 +70,7 @@
     <Compile Include="SearchWire.fs" />
     <Compile Include="ComprehensionContract.fs" />
     <Compile Include="ComprehensionProvenance.fs" />
+    <Compile Include="ArchiveIdentity.fs" />
     <Compile Include="ReadyDocuments.fs" />
     <Compile Include="ComprehensionSource.fs" />
     <Compile Include="PersistedComprehension.fs" />
@@ -94,6 +95,7 @@
     <Compile Include="Pipeline.fs" />
     <Compile Include="McpTools.fs" />
     <Compile Include="McpAccess.fs" />
+    <Compile Include="EvidenceResolution.fs" />
     <Compile Include="McpRetrieval.fs" />
     <Compile Include="McpServer.fs" />
     <Compile Include="ServiceInstaller.fs" />

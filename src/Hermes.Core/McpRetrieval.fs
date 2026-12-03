@@ -122,3 +122,21 @@ module internal McpRetrieval =
         |> Result.mapError McpTools.InvalidArguments
         |> Result.map (readReady db)
         |> Result.defaultWith (Error >> Task.FromResult)
+
+    let archiveIdentity db : Task<Result<JsonNode, McpTools.ToolFailure>> =
+        task {
+            let! identity = ArchiveIdentity.read db
+            return Ok(EvidenceResolution.identityNode identity)
+        }
+
+    let private resolveRequested db fs archiveDir reference =
+        task {
+            let! node = EvidenceResolution.resolve db fs archiveDir reference
+            return Ok node
+        }
+
+    let resolveEvidence db fs archiveDir arguments : Task<Result<JsonNode, McpTools.ToolFailure>> =
+        EvidenceResolution.parse arguments
+        |> Result.mapError McpTools.InvalidArguments
+        |> Result.map (resolveRequested db fs archiveDir)
+        |> Result.defaultWith (Error >> Task.FromResult)

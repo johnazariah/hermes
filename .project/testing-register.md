@@ -5,7 +5,8 @@
 ## Comprehension readiness feed
 
 `ReadyDocumentsHttpTests` covers the Osprey handoff with 11 synthetic cases.
-`McpTests` also checks that the new tool is discoverable alongside the unchanged insertion feed.
+`EvidenceResolutionHttpTests` covers the archive identity and evidence-resolution tools with 29 cases (10 facts, a 7-case value theory, a 5-case rejection theory and a 6-case invalid-argument theory).
+`McpTests` also checks that the new tools are discoverable (24 tools) alongside the unchanged insertion feed.
 
 | Cases | Contract |
 |-------|----------|
@@ -14,6 +15,23 @@
 | 1 upgrade/restart | A pre-feed synthetic SQLite archive backfills only the current origin; excluded gated/pending rows and a second database reopen leave the cursor intact. |
 | 1 operator correction | Guest MCP reads retain canonical fields, digest of the exact stored UTF-8 JSON, and sequence while exposing changed effective metadata. |
 | 7 invalid inputs | Null, negative, overflow, wrong type, fractional, zero or oversized page values produce JSON-RPC invalid-parameter errors. |
+
+| `EvidenceResolutionHttpTests` cases | Contract |
+|-------|----------|
+| 1 archive identity | `hermes_get_archive_identity` returns the same UUID across calls and repeated schema initialisation, and different archives get different ids. |
+| 1 exact reference | An exact five-member reference resolves to document metadata; the reply has no `savedPath`, `sourcePath` or directory. |
+| 1 differing members | Each of generation, source digest and publication digest, when wrong, is reported in `mismatched` next to the current reference. |
+| 1 superseded publication | After a new generation, the old reference is a `mismatch` and the new one resolves. |
+| 1 missing publication | A document without a publication reports a machine code, with no path text. |
+| 1 metadata-only correction | The same tuple still resolves after category, vendor and amount corrections, with changed `effectiveMetadata`; the ready feed is byte-identical and the tuple unchanged. |
+| 1 authenticated HTTP correction | The harness batch (vendor, amount, date) through `POST /api/documents/{id}/correct` with the in-process `Mutate` client: guest gets 401 and nothing changes; the authenticated call is `200 {"corrected":true}`; the same tuple resolves with changed `effectiveMetadata` (amount a JSON number, vendor and date strings); generation, both digests and the ready feed are unchanged. |
+| 7 value semantics | A corrected value reads back as the documented JSON: vendor `""` and date `""` stay empty strings, amount `"5200"` is the number `5200`, `"5200.50"` is `5200.5`, and a non-numeric or empty amount is `null`. |
+| 5 rejected corrections | `value` null, a number or absent, a non-correctable field, and a batch with one invalid item are each `400` with the documented error, and `effectiveMetadata` is unchanged (nothing from a bad batch is applied). |
+| 1 correction then republication | After an HTTP correction, a new generation supersedes the old tuple and the new reference resolves with the corrected metadata. |
+| 1 source unavailable | A deleted source gives `not_available` (`source_or_publication_unavailable`, no path); the same bytes restored resolve again, so a later `resolved` does not prove continuous availability. |
+| 1 identical-content republication | A higher generation with byte-identical publication supersedes the old tuple on `publication_generation` alone. |
+| 1 reembed, withdrawal, replacement | Reembed leaves the tuple and feed unchanged; recomprehend gives `not_available` (`comprehension_outputs_not_current`) and hides the row; the replacement appears after the saved cursor and the old tuple is `mismatch`, permanently. |
+| 6 malformed arguments | Missing archive id, document id 0, negative generation, 63-char source digest, non-hex publication digest, and a string generation are JSON-RPC `-32602`. |
 
 Reproduce the two-document trace on a clean Windows checkout:
 
@@ -32,34 +50,44 @@ it does not launch the Service executable, connect accounts or invoke a real mod
 
 ### Joint payslip recipe (Windows x64)
 
-From the Hermes worktree at the **handoff commit** (check `git rev-parse HEAD`), use the repository's .NET 9 SDK and Node/npm:
+From the Hermes worktree at the **handoff commit** (check `git rev-parse HEAD`), with the repository's .NET 9 SDK and Node/npm on Windows x64, one command builds what is missing and proves the contract end to end:
 
 ```powershell
-npm ci --prefix .\src\Hermes.Web
-npm run build --prefix .\src\Hermes.Web
-dotnet build .\src\Hermes.Service\Hermes.Service.fsproj -c Release
-node .\tests\SyntheticFixtures\serve-ready-payslip.mjs --verify
+node .\tests\SyntheticFixtures\serve-ready-payslip.mjs --verify --build
 ```
 
-`--verify` exits after checking the actual Service's MCP response, the raw source text, both digests, and an empty next page. It creates a new temp root, explicit config and archive, with no accounts, watches, cloud credentials or provider listener. The offline seeder validates the config with Hermes, installs the standard V5 schema, and inserts one **fixed** publication followed by its completions. All stages are marked complete before launch; no embedding is generated. The launcher checks `/health` against its child's PID before reading MCP and removes its fixture after shutdown. **Never point either script at an existing archive.**
+`--build` runs `npm ci` and `npm run build` for the web bundle only if `src\Hermes.Web\dist\index.html` or `asset-manifest.json` is missing, then always runs `dotnet build src\Hermes.Service\Hermes.Service.fsproj -c Release`. Without `--build` a missing Service DLL fails with instructions, and a stale DLL fails the `tools/list` check. Build output goes to stderr; stdout is JSON lines.
+
+`--verify` creates a new temp root, explicit config and archive, with no accounts, watches, cloud credentials or provider listener, and an environment stripped to the minimum. The offline seeder (`seed-ready-payslip.fsx`, run with `dotnet fsi`) validates the config with Hermes, installs the standard V5 schema, and inserts **two fixed** publications, each with its completions. All stages are marked complete before launch; no embedding is generated. The launcher checks `/health` against its child's PID before reading MCP, and removes its fixture after shutdown. **Never point either script at an existing archive.** It then proves, against the real Service:
+
+1. `tools/list` advertises `hermes_list_ready_documents`, `hermes_get_comprehension`, `hermes_get_archive_identity` and `hermes_resolve_evidence`, all `readOnlyHint`.
+2. The archive id is a UUID and stable across calls.
+3. The ready feed pages with limit 1 in order, ends with an empty page and equals a full replay.
+4. For each payslip: both digests are recomputed independently, `fields` equal the source, `super_guarantee`, `allowances` and `fringe_benefits` are nonzero, the pay date lies in the expected financial year and the raw source equals the input.
+5. The exact reference resolves with no path in the reply; a wrong archive, generation, source digest, publication digest, unknown document and a malformed digest are all rejected with the documented status or `-32602`.
+6. **Metadata correction**: an anonymous `POST /api/documents/2/correct` is 401. The harness then pairs with the shipped owner CLI (`Hermes.Service.dll pair-ui`, owner named pipe, throwaway config and port) for a `mutate` Bearer, and the real correction returns `200 {"corrected":true}`. `effectiveMetadata` changes from `{category:"payslips",date:null,amount:null,vendor:null}` to `{category:"payslips",date:"2025-09-15",amount:5200.5,vendor:"Example Pty Ltd"}` (the amount is a non-integer metadata observation; the raw publication `gross_pay` stays 5200). The archive id, document id, generation, both digests, the rest of the resolve and comprehension replies, and the ready feed (no new row) are unchanged; document 1 is untouched; revoking the session makes its token 401.
+7. **Republication**: document 2 is republished as generation 1. The feed, digests and stale-reference `mismatch` match the table below, document 1's reference still resolves, and the corrected metadata is still returned.
+8. **Restart**: a graceful stop exits 0, and a restart on the same archive keeps the archive id, the feed, the new reference and the corrected metadata.
+9. **Teardown**: the final JSON line reports the Service exit code, that the temp root was removed and that the port refuses connections. The process exits non-zero if any is not clean.
 
 When the Osprey review importer is ready, run in a terminal:
 
 ```powershell
-node .\tests\SyntheticFixtures\serve-ready-payslip.mjs --serve
+node .\tests\SyntheticFixtures\serve-ready-payslip.mjs --serve [--build]
 ```
 
-Use the **printed** `http://127.0.0.1:<port>/mcp`, not port 21741/21742, and start with **fresh, isolated consumer storage** and readiness cursor zero. Each launch is a different archive even though its synthetic IDs repeat. Set the fixture-only consumer map to exactly `{"Fixture Employee A":"fixture-person-a"}`. Stop with Ctrl+C or close standard input; the runner also stops after ten minutes.
+It prints a JSON line with the **actual** endpoint `http://127.0.0.1:<port>/mcp`, the archive id and each document's evidence reference. Use that endpoint, not port 21741/21742, and start with **fresh, isolated consumer storage** and readiness cursor zero. Each launch is a different archive (new archive id) even though its synthetic IDs and digests repeat. Type `republish` and Enter in its terminal to publish the synthetic correction once (a second `republish` is ignored); it prints a `republished` event. Type `correct-metadata` and Enter to edit the FY2026 payslip's metadata once through the real authenticated correction operation (see above; a second one is ignored); it prints a `metadata-corrected` event with the request, the `{"corrected":true}` reply, `before`/`after` `effectiveMetadata`, the unchanged reference and the unchanged feed. The two commands run one at a time, in either order, and do not require each other. Stop with Ctrl+C or close standard input (an in-flight republication finishes first); the runner also stops after ten minutes. The fixture does not print or apply a person map: Osprey keeps its own mapping, for example `Fixture Employee A → fixture-person-a`.
 
 | What the consumer can check | Expected synthetic value |
 |---|---|
-| Ready row | `sequence: 1`, `document_id: 1`, `publication_generation: 0` |
-| Source | `synthetic-fy2026-payslip.txt`; SHA-256 `0fb6c28de9a7f7b192f7726ad246ecd89c6ceff7e56744daca317d884005c4b4` |
-| Canonical publication | `document_type: "payslip"`; SHA-256 `fb19f78e2f003e48d6f740142cce440d9538428e7f4127d8fec4ed215e8283f8` |
-| Fields in both source and publication | `employee: "Fixture Employee A"`, `employer: "Fixture Employer A"`, `pay_date: "2026-03-15"`, numeric `gross_pay: 125`, `tax_withheld: 25`, `super_guarantee: 0`, `currency: "AUD"` |
-| Expected Osprey outcome, not asserted by Hermes | One `SALARY` **review** candidate for `fixture-person-a` dated `2026-03-15`, gross pay 125, tax withheld 25, super guarantee 0. No automatic posting or tax filing. |
+| Ready rows before republication | `(sequence 1, document_id 1, publication_generation 0)`, `(sequence 2, document_id 2, publication_generation 0)` |
+| Document 1 (FY2025) | `synthetic-fy2025-payslip.txt`; source SHA-256 `15e883c12c72c2a014c5976da3ab5630869e0b72549ef6642f9b5e2f71307c13`; publication SHA-256 `7aef5e17f166013a8207909ff78fda1810c3c0d76d50d4740f1451cf331c657b` |
+| Document 2 (FY2026) | `synthetic-fy2026-payslip.txt`; source SHA-256 `6d8a676d1108754e46583d44f02aa0dda18defecd2c02dbd385ca0c29c4efe56`; publication SHA-256 `f3b43d0f5028fec257859ba63dcdfe77abab25485cfe1630e77a1143a2ea7836` |
+| Fields in both payslips | `employee: "Fixture Employee A"`, `employer: "Example Pty Ltd"`, `currency: "AUD"`; document 1: `pay_date: "2025-03-15"`, `gross_pay: 5000`, `tax_withheld: 1100`, `super_guarantee: 575`, `allowances: 150`, `fringe_benefits: 200`, `net_pay: 3900`; document 2: `pay_date: "2025-09-15"`, `gross_pay: 5200`, `tax_withheld: 1150`, `super_guarantee: 598`, `allowances: 160`, `fringe_benefits: 210`, `net_pay: 4050` |
+| After republication of document 2 | `since_sequence=2` returns `[(3, 2, 1)]`; a replay from zero returns `[(1, 1, 0), (3, 2, 1)]`; document 2 has `fringe_benefits: 225`, the **same** source digest and publication SHA-256 `56b369f3fd49abd9993fba1c842c73f282e4a9d899249a40bdf0c4bc881940f6`; the generation-0 reference resolves as `mismatch` with `mismatched: ["publication_generation","publication_sha256"]` |
+| What Osprey does with them | Not asserted by Hermes. Osprey maps the person, selects tax-relevant data and decides about review candidates. |
 
-This is a provider-free **snapshot** transport fixture, not evidence of model accuracy, ingestion latency or tax correctness. The separate two-document test above exercises intake, late processing and replay.
+The archive id differs on every launch; the digests above are deterministic because the synthetic text and canonical JSON are fixed. This is a provider-free **snapshot** transport fixture, not evidence of model accuracy, ingestion latency or tax correctness. The separate two-document test above exercises intake, late processing and replay.
 
 ## Runtime admission restack - Servicing library contracts
 
@@ -461,6 +489,28 @@ directory cleanup. Its helper now opens an explicitly nonpooled connection
 with archive authority, without global pool clearing, cleanup retries or
 changes to production pooling and preservation assertions. Replacement-head
 Windows proof remains required.
+
+**Follow-up (2026-12-03): `CanonicalUiStartupTests` timeout.** The three cases
+(one fact, one two-case theory) run the real Service in a deployed copy and
+expect it to die on preflight. On Windows that crash waited on Windows Error
+Reporting for about 8 s, so under the parallel suite the second theory case
+exceeded its 20 s limit (also at `65db335`, 1 of 3 full runs). The test now
+starts that child with `SEM_NOGPFAULTERRORBOX` around `Process.Start`. Case count
+and assertions are unchanged; a temporary stderr-text mutation still failed the
+class. Windows-filtered suite after the change: 2171 passed of 2171, three runs;
+the cases take 1.3-3.0 s under load. Details are in
+`.project/handover/2026-12-03-h1-producer-fixture.md`.
+
+**Follow-up (2026-12-03): Release-only build error in `EvidenceResolutionHttpTests`.**
+Hosted CI builds with `-c Release`, where a `for` loop containing `let!` inside
+`task { }` fails with FS3511; Debug builds do not check it. Two cases
+(`...EachDifferingMember...` and `...MetadataOnlyCorrection...`) had such loops.
+Each loop body is now a helper task (`expectMismatch`, `applyCorrection`) called
+once per case. The case count stays 29 and the assertions are unchanged; a
+temporary mutation of both helpers failed exactly the two tests that use them.
+Run the Release build as well as the Debug tests before pushing. Release full
+suite with the CI filter: 2171 passed of 2171; hosted Windows 2171 of 2171,
+macOS 2175 of 2175.
 
 ## Integrated typed retrieval and MCP policy — PR #26
 

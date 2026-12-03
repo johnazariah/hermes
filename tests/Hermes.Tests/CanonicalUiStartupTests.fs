@@ -3,6 +3,7 @@
 open System
 open System.Diagnostics
 open System.IO
+open System.Runtime.InteropServices
 open System.Text.Json
 open System.Text.RegularExpressions
 open System.Threading
@@ -99,10 +100,30 @@ let private readResult (child: Process) =
             if not child.HasExited then child.Kill(true)
     }
 
+module private ErrorMode =
+    [<DllImport("kernel32.dll")>]
+    extern uint32 SetErrorMode(uint32 mode)
+
+    let private noFaultErrorBox = 0x0002u
+    let private gate = obj ()
+
+    // The service under test dies on purpose. Each corpse otherwise waits on Windows Error Reporting
+    // (about 8 s idle, past the 20 s limit under suite load). The child inherits the parent's error mode.
+    let startWithoutErrorReporting (child: Process) =
+        if not (OperatingSystem.IsWindows()) then child.Start()
+        else
+            lock gate (fun () ->
+                let previous = SetErrorMode(0u)
+                try
+                    SetErrorMode(previous ||| noFaultErrorBox) |> ignore
+                    child.Start()
+                finally
+                    SetErrorMode(previous) |> ignore)
+
 let private run paths =
     task {
         use child = new Process(StartInfo = startInfo paths)
-        if not (child.Start()) then invalidOp "Could not start synthetic service deployment"
+        if not (ErrorMode.startWithoutErrorReporting child) then invalidOp "Could not start synthetic service deployment"
         return! readResult child
     }
 

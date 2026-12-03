@@ -262,7 +262,24 @@ module McpServer =
             Description =
                 "Read complete current document/generation canonical comprehension and effective metadata without extraction or writes. Unattributed shared enrichment is explicitly unavailable; this is not a claim of complete financial extraction."
             InputSchema =
-                mkSchema [ "document_id", intProp "Positive document ID" ] [ "document_id" ] } ]
+                mkSchema [ "document_id", intProp "Positive document ID" ] [ "document_id" ] }
+          { Name = "hermes_get_archive_identity"
+            Capability = McpAccess.Read
+            Description =
+                "Read the stable archive id generated once for this archive. It is not derived from any path and survives restarts."
+            InputSchema = mkSchema [] [] }
+          { Name = "hermes_resolve_evidence"
+            Capability = McpAccess.Read
+            Description =
+                "Resolve an evidence reference (archive_id, document_id, publication_generation, source_sha256, publication_sha256) to document metadata without exposing file paths. Only the current publication resolves; any difference returns status mismatch with the current reference."
+            InputSchema =
+                mkSchema
+                    [ "archive_id", stringProp "Archive id from hermes_get_archive_identity"
+                      "document_id", intProp "Positive document ID"
+                      "publication_generation", boundedIntProp "Publication generation observed in the ready feed" 0L Int64.MaxValue 0L
+                      "source_sha256", stringProp "64 hexadecimal characters: SHA-256 of the source bytes"
+                      "publication_sha256", stringProp "64 hexadecimal characters: SHA-256 of the stored publication" ]
+                    [ "archive_id"; "document_id"; "publication_generation"; "source_sha256"; "publication_sha256" ] } ]
 
     let private denied access name =
         toolDefinitions
@@ -523,6 +540,9 @@ module McpServer =
         | "hermes_search" -> attempted (McpRetrieval.search db capabilities.QueryEncoder toolArgs)
         | "hermes_get_comprehension" ->
             attempted (McpRetrieval.comprehension db fs archiveDir toolArgs)
+        | "hermes_get_archive_identity" -> attempted (McpRetrieval.archiveIdentity db)
+        | "hermes_resolve_evidence" ->
+            attempted (McpRetrieval.resolveEvidence db fs archiveDir toolArgs)
         | "hermes_get_document" -> succeeded (McpTools.getDocument db toolArgs)
         | "hermes_list_categories" -> succeeded (McpTools.listCategories db toolArgs)
         | "hermes_stats" -> succeeded (McpTools.stats db toolArgs)

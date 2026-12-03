@@ -100,6 +100,54 @@ or live document was opened. Results record behavior and counts, not content.
 
 ## Log
 
+### 2026-12-03 - H1 branch published as PR #35; hosted CI found and fixed a Release-only build error
+
+- **Changed:** Pushed `johnazariah-hermes-h1-producer-fixture-harness` (plain push, no force) and opened PR #35 against the feed branch `johnazariah-tax-document-feed-readiness`, so the diff is only the H1 delta. #34 is untouched, nothing is merged. Commit `0a4c565` removes two `for ... do let!` loops from `task { }` blocks in `EvidenceResolutionHttpTests.fs`. Each body is now a helper task called once per case; no case, value or assertion changed and no production code changed. The handover has a new section with the details.
+- **Evidence:** `ci.yml` runs only on pull requests into `main`, so #35 itself gets no hosted checks. A scratch draft PR #36 at the same commit ran the workflow. The first run (at `d7957ac`) failed the Release `Build` step on Windows and macOS with FS3511 in the test file this work added; Debug builds do not check that, so my local runs had missed it. After the fix the same workflow passed all five jobs: Windows 2171 of 2171, macOS 2175 of 2175, Playwright 61 each, Tray 254, line coverage 85.8%. A mutation of both helpers failed exactly the two tests that use them. The pin `4e979e1` is an ancestor and readable from GitHub.
+- **Validation:** `dotnet build tests\Hermes.Tests\Hermes.Tests.fsproj -c Release -v q` exit 0, 0 warnings, 0 errors. `dotnet test ... --no-build -c Release --filter "Platform!=Unix"` exit 0, 2171 of 2171.
+- **Blockers:** None. Owner decision on the documented S1 race (design 13, open question 8) is still open, as is whether the Service should exit cleanly on a failed canonical-UI preflight.
+- **Next:** Review #35; merge order is #34, then #35 retargeted to `main`.
+
+### 2026-12-03 - CanonicalUiStartupTests timeout diagnosed and fixed in the test
+
+- **Changed:** `CanonicalUiStartupTests.fs` starts the deliberately crashing service child with `SEM_NOGPFAULTERRORBOX` set only around `Process.Start` (restored in `finally`, under a lock; other platforms unchanged). The 20 s timeout, parallelism, assertions, service and producer are untouched. The H1 handover has a new section with the mechanism, baseline and results. Osprey's pin `4e979e1` is unchanged.
+- **Evidence:** The test makes `Hermes.Service` throw on preflight, so the child dies with an unhandled exception and Windows Error Reporting holds it for about 8 s (`WerFault` seen at 0.6-0.7 s). With the flag inherited the same child exits in 0.39 s with the same stderr. Full-suite concurrency stretches the 8 s past the 20 s limit. It is pre-existing: a clean `65db335` checkout (no H1 code) failed both InlineData cases in 1 of 3 full runs (20.8 s and 21.6 s), and its passing runs still took 8-16 s per case. A deliberate mutation of the expected stderr text failed the class in 1 s, so the real assertion still runs.
+- **Validation:** `dotnet test tests\Hermes.Tests\Hermes.Tests.fsproj --no-build --filter "Platform!=Unix"` three times after the fix: exit 0 each, 2171 passed of 2171, cases 1.3-3.0 s instead of 8-26 s. The class alone: 3 passed twice, about 2 s.
+- **Blockers:** None. Not decided: whether the Service should exit with a plain non-zero code on a failed canonical-UI preflight instead of crashing (a real user also gets a WER report today). That is a production change and was left. Owner decision on the documented S1 race (design 13, open question 8) is still open.
+- **Next:** Osprey keeps its pin; this commit only removes the flaky verification.
+
+### 2026-12-03 - Metadata-correction amount made non-integer
+
+- **Changed:** The fixed `correct-metadata` amount is now `"5200.50"` (was `"5200"`), so `effectiveMetadata.amount` reads back `5200.5`. Harness `--verify`, the in-process HTTP tests, design 13, the H1 handover and the testing register carry the new value. Still one command, no configurability, same real pairing, Mutate and revocation path; no production code changed.
+- **Evidence:** An integer-only live fixture hid a consumer-domain gap, since Osprey's canonicaliser rejects non-integer metadata numbers. The amount is deliberately not the payslip's `gross_pay`: the raw publication still reports 5200, asserted by `--verify`. The tuple, both digests, generation 0 and the feed `[[1,1,0],[2,2,0]]` are unchanged. It is a synthetic metadata observation, never a financial fact.
+- **Validation:** Evidence-resolution suite 29 passed. Windows-filtered suite 2170 passed, 1 failed, 2171 total: the known `CanonicalUiStartupTests ... rejects mixed module entries` load timeout again, left as is (3 of 3 pass alone). `--verify --build`, `--verify` and the five `--serve` stdin patterns exited 0 with clean teardown.
+- **Blockers:** None new. Owner decision on the documented S1 race (design 13, open question 8) is still open.
+- **Next:** Osprey pins the new commit.
+
+### 2026-12-03 - Synthetic metadata-correction driver for the S1 integrity gap
+
+- **Changed:** `serve-ready-payslip.mjs --serve` accepts a second one-shot stdin command, `correct-metadata`, beside `republish`. It edits the FY2026 payslip's vendor, amount and date through the real `POST /api/documents/{id}/correct`, with a genuine Mutate credential: the harness pairs, the shipped owner CLI (`pair-ui`, owner named pipe) approves inside the throwaway config, and the session is revoked afterwards. Nothing in auth was weakened and MCP stays read-only. `--verify` runs it before republication. Design 13, the register and the H1 handover carry the exact request, reply and value semantics.
+- **Evidence:** `effectiveMetadata` went from `{payslips, null, null, null}` to `{payslips, "2025-09-15", 5200, "Example Pty Ltd"}` while the archive id, document id, generation 0, both digests and the feed `[[1,1,0],[2,2,0]]` stayed identical, with no new ready row. An anonymous POST and a revoked token were both 401. The correction persisted through republication and a restart.
+- **Validation:** Evidence-resolution suite 29 passed (14 new). Windows-filtered suite 2170 passed, 1 failed (the known `CanonicalUiStartupTests` load timeout, 3 of 3 pass alone), 2171 total. `--verify --build`, `--verify` and every `--serve` mode exited 0 with clean teardown. Synthetic data only.
+- **Blockers:** Owner decision on accepting the documented S1 race is still open (design 13, open question 8). No lease or S2 work started.
+- **Next:** Osprey pins the new commit and replaces its stub resolver for metadata-only edits with `correct-metadata`.
+
+### 2026-12-03 - What a resolved evidence reply promises, for the S1 race question
+
+- **Changed:** Four synthetic tests pin what `hermes_resolve_evidence` guarantees and for how long. Design 13 gains a "Freshness and race contract": a resolved reply is true only inside the call, with no token, lease or expiry; options 0-3 for anything stronger are written down, none built. A handover note lists the Osprey follow-up.
+- **Evidence:** A metadata-only correction leaves the same tuple `resolved` with different `effectiveMetadata` and no feed row. Byte-identical republication still supersedes on generation alone. Withdrawal makes the tuple unavailable, then a mismatch once replaced, and never resolves again. A deleted source holds only while it is gone and leaks no path.
+- **Validation:** Evidence-resolution suite 15 passed, 0 failed. Related suites (evidence, ready feed, MCP, read race, provenance, reembed) 144 passed, 0 failed. No Hermes source changed. Synthetic data only.
+- **Blockers:** Owner has not decided whether S1 accepts the documented race or needs change observability first (design 13, open question 8). Nothing built.
+- **Next:** Osprey compares returned `effectiveMetadata` with its staged snapshot, labels checks "verified current as of", and records each check; S2 chooses between a per-document version and a change journal.
+
+### 2026-12-03 - Synthetic producer complete for Osprey slice S1
+
+- **Changed:** Added a stable archive identity and two read-only MCP tools, one returning the archive id and one resolving an (archive, document, generation, source digest, publication digest) reference to document metadata with no file path. Payslip comprehension now carries `allowances` and `fringe_benefits` beside `super_guarantee`. The fixture serves FY2025 and FY2026 payslips, can republish one as a new generation, and `--verify` proves the whole contract. Design 13 states the digest, generation and person-mapping contracts and lists the resolution options.
+- **Evidence:** Feed `[[1,1,0],[2,2,0]]` became `[[1,1,0],[3,2,1]]` after republication; the new publication digest differs, the source digest is unchanged, and the old tuple resolves as a mismatch carrying the current one. Archive id survived a Service restart. The first publication is generation 0, not 1.
+- **Validation:** Windows-filtered suite: 2153 passed, none failed or skipped. `--verify` and `--verify --build` exited 0 and left no temporary archive or listener. One unfiltered run hit a load timeout in a startup test that passes alone and on rerun. The solution build needs an uninstalled MAUI workload, so supported projects were built directly. Synthetic data only; no account or model connected.
+- **Blockers:** None. A superseded reference does not resolve to historical content and a copied archive database duplicates its id; both are open questions for the owner.
+- **Next:** Osprey adds the two tools to its loopback whitelist, reads the archive id before polling, and decides how to treat generation 0.
+
 ### 2026-12-02 - Provider-free payslip fixture for Osprey review
 
 - **Changed:** Added a Windows x64 recipe to serve one fixed, source-backed payslip over the real read-only MCP transport. The consumer protocol now checkpoints each page in the same transaction as enqueuing all its candidates, before any comprehension fetch.

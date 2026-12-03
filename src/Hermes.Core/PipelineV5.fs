@@ -1525,6 +1525,7 @@ LIMIT {limit}"""
                 if not (System.String.IsNullOrWhiteSpace stage.Schema) then
                     let! _ = db.execNonQuery stage.Schema []
                     ()
+            do! ArchiveIdentity.initSchema db
             let hasOutput name table =
                 stages |> List.exists (fun stage -> stage.Name = name && stage.OutputTable = table)
             if hasOutput "extract" "extraction" && hasOutput "deep-comprehend" "comprehension" then
